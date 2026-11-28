@@ -1,6 +1,7 @@
 import { useCallback, useEffect } from 'react';
 import type { StatusLineInfo } from '@shared/statusline';
 import { useSessionValues } from '../sessionValues';
+import { keepIfSame } from '../sameJson';
 
 // セッションごとの statusLine（モデル・コンテキスト・利用枠）。応答のたびに更新される。描き直すのは選択中のセッションが変わったときだけ
 export function useSessionStatusLine(selectedId: string | null, listed: ReadonlySet<string> | null): {
@@ -15,7 +16,7 @@ export function useSessionStatusLine(selectedId: string | null, listed: Readonly
   );
   const load = useCallback(
     (sessionId: string, fresh = false) => {
-      void window.tanacode.statusLine.get(sessionId).then((info) => info && update(sessionId, (prev) => (fresh ? info : (prev ?? info))));
+      void window.tanacode.statusLine.get(sessionId).then((info) => info && update(sessionId, (prev) => (prev === undefined ? info : fresh ? keepIfSame(prev, info) : prev)));
     },
     [update],
   );

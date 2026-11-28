@@ -1,6 +1,7 @@
 import { useCallback, useEffect } from 'react';
 import { useSessionValues } from '../sessionValues';
 import type { SessionKnowledge } from '@shared/knowledge';
+import { keepIfSame } from '../sameJson';
 
 const NO_KNOWLEDGE: SessionKnowledge = { files: {}, contextTokens: null };
 
@@ -26,7 +27,7 @@ export function useSessionKnowledge(selectedId: string | null, listed: ReadonlyS
   );
   const load = useCallback(
     (sessionId: string, fresh = false) => {
-      void window.tanacode.knowledge.get(sessionId).then((k) => update(sessionId, (prev) => (fresh ? k : (prev ?? k))));
+      void window.tanacode.knowledge.get(sessionId).then((k) => update(sessionId, (prev) => (prev === undefined ? k : fresh ? keepIfSame(prev, k) : prev)));
     },
     [update],
   );

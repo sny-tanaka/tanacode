@@ -4,6 +4,7 @@ import { t } from '@shared/i18n';
 import { errorMessage } from '../errorMessage';
 import { onRemoteResync } from '../remote/mode';
 import { useSessionValues } from '../sessionValues';
+import { keepIfSame } from '../sameJson';
 
 const NO_LISTS: Checklist[] = [];
 
@@ -29,7 +30,7 @@ export function useChecklists(selectedId: string | null, listed: ReadonlySet<str
     [update],
   );
   useEffect(() => {
-    const readUnread = () => void window.tanacode.checklist.unread().then(setUnread, () => {});
+    const readUnread = () => void window.tanacode.checklist.unread().then((next) => setUnread((prev) => keepIfSame(prev, next)), () => {});
     readUnread();
     const off = window.tanacode.checklist.onChanged(({ sessionId, lists }) => set(sessionId, lists));
     // スマホの画面で、つなぎ直したとき（切れていた間の、ほかのセッションの未読の数の変化は届いていない）

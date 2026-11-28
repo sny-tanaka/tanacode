@@ -7,6 +7,8 @@ import { MobileTabs, MobileWaiting } from '../../src/renderer/src/mobile/MobileT
 import { useMobileLayout } from '../../src/renderer/src/mobile/useMobileLayout';
 import { emitRemoteResync, onRemoteResync, setRemoteConnected, setRemoteMode } from '../../src/renderer/src/remote/mode';
 import { MobileKeys, withCtrl } from '../../src/renderer/src/terminal/MobileKeys';
+import { useSessions } from '../../src/renderer/src/sessions/useSessions';
+import { mockApi } from './mock-api';
 import './dom';
 
 // スマホの画面の配置（上の帯・下のタブ・答え待ちの帯・ターミナルの補助キー）を押して、効いたことを確かめる
@@ -139,5 +141,24 @@ describe('onRemoteResync', () => {
     off();
     emitRemoteResync();
     expect(heard).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('つなぎ直したときの読み直しで、描き直しを増やさない', () => {
+  it('セッションの一覧は、読み直した一覧が前と同じなら入れ替えない（描き直さない）。違えば入れ替える', async () => {
+    const list = [{ id: 's1', title: 'パン' }];
+    let reply: unknown = list;
+    const api = mockApi({ 'sessions.list': () => Promise.resolve(JSON.parse(JSON.stringify(reply))), 'sessions.onChanged': () => () => {} });
+    api.install();
+    const { result } = renderHook(() => useSessions());
+    await act(async () => {});
+    const first = result.current;
+    expect(first).toEqual(list);
+    // 同じオブジェクトのまま（これを使う App・一覧は描き直されない）
+    await act(async () => emitRemoteResync());
+    expect(result.current).toBe(first);
+    reply = [{ id: 's1', title: '米' }];
+    await act(async () => emitRemoteResync());
+    expect(result.current).toEqual([{ id: 's1', title: '米' }]);
   });
 });

@@ -10,6 +10,7 @@ import { clickOnEnter, keyList, keyRow } from '../layout/keyRow';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 import { TREE_FILE_TYPE } from '../editor/dropFiles';
 import { isRemoteMode, onRemoteResync, REMOTE_FILES_DELAY_MS } from '../remote/mode';
+import { sameJson } from '../sameJson';
 
 // ファイル操作（名前の変更・ゴミ箱）に合わせて、開いているタブを直すもの（App）。path はツリーの行のパス（そのものと、その中のファイル）
 export type ExplorerFileOps = {
@@ -277,17 +278,26 @@ function RootTree({
   // root からの相対パスを、ツリーの行のパスにする
   const pathOf = useCallback((rel: string) => (base ? `${base}/${rel}` : rel), [base]);
 
-  const load = useCallback(
-    async (dir: string) => {
-      const entries = await window.tanacode.workspace.listDir(sessionId, dir).catch(() => null);
-      setChildren((prev) => {
-        const next = new Map(prev);
+  // 読んだフォルダの中身を入れる。中身が前と同じフォルダは入れ替えない（ファイルの変化の知らせ・つなぎ直しで読み直しても、
+  // 変わっていなければツリーを描き直さない）。何も変わらなければ、Map ごと前のまま
+  const apply = useCallback((read: [string, DirEntry[] | null][]) => {
+    setChildren((prev) => {
+      let next: Map<string, DirEntry[]> | null = null;
+      for (const [dir, entries] of read) {
+        if (entries ? sameJson(prev.get(dir), entries) : !prev.has(dir)) continue;
+        next ??= new Map(prev);
         if (entries) next.set(dir, entries);
         else next.delete(dir);
-        return next;
-      });
-    },
-    [sessionId],
+      }
+      return next ?? prev;
+    });
+  }, []);
+  const readDir = useCallback((dir: string) => window.tanacode.workspace.listDir(sessionId, dir).catch(() => null), [sessionId]);
+  const load = useCallback(async (dir: string) => apply([[dir, await readDir(dir)]]), [apply, readDir]);
+  // いくつものフォルダを読み、返ったものをまとめて 1 回で入れる（フォルダごとに描き直さない）
+  const loadAll = useCallback(
+    async (dirs: Iterable<string>) => apply(await Promise.all([...dirs].map(async (dir): Promise<[string, DirEntry[] | null]> => [dir, await readDir(dir)]))),
+    [apply, readDir],
   );
 
   useEffect(() => {
@@ -302,9 +312,7 @@ function RootTree({
     let timer: ReturnType<typeof setTimeout> | null = null;
     const flush = () => {
       timer = null;
-      waiting.forEach((dir) => {
-        if (childrenRef.current.has(dir)) void load(dir);
-      });
+      void loadAll([...waiting].filter((dir) => childrenRef.current.has(dir)));
       waiting.clear();
     };
     const off = window.tanacode.workspace.onFilesChanged((payload) => {
@@ -318,13 +326,13 @@ function RootTree({
       timer ??= setTimeout(flush, REMOTE_FILES_DELAY_MS);
     });
     // スマホの画面で、つなぎ直したとき（切れていた間の変化は届いていない）。開いているフォルダを読み直す
-    const offResync = onRemoteResync(() => childrenRef.current.forEach((_, dir) => void load(dir)));
+    const offResync = onRemoteResync(() => void loadAll(childrenRef.current.keys()));
     return () => {
       off();
       offResync();
       if (timer) clearTimeout(timer);
     };
-  }, [root, pathOf, load]);
+  }, [root, pathOf, loadAll]);
 
   // 開いたファイルがツリーで見えるよう、親フォルダを展開する
   useEffect(() => {
