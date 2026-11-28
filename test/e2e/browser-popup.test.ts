@@ -231,6 +231,17 @@ describe('アプリ内ブラウザのページが開くポップアップ', () =
       },
       [path, code] as const,
     );
+  // runIn と同じ。ただし、人の操作の扱い（userGesture）にしない。読み込みが確定しない（204 の）ポップアップを開いた側で、人の操作の扱いで
+  // スクリプトを動かすと、Electron（45.3.3）の中の content::RenderFrameHostManager::UpdateUserActivationState で落ちることがある
+  // （CI の app (2) で SIGSEGV。Crashpad の記録から）。人の操作が要らない読み取りや閉じる操作は、こちらで動かす
+  const readIn = (path: string, code: string) =>
+    app.app.evaluate(
+      async ({ webContents }, [where, script]) => {
+        const guest = webContents.getAllWebContents().find((c) => c.getType() === 'webview' && c.getURL() !== '' && new URL(c.getURL()).pathname === where);
+        return guest?.executeJavaScript(script);
+      },
+      [path, code] as const,
+    );
   // 開く側のページに届いた報告
   const result = () => runIn('/', 'document.getElementById("result").textContent');
   // index 番めに作られた別ウインドウの、今の URL・読み込み中か・トップのフレームが移り始めた先・コンソールの文・出ているか・フォーカスがあるか
@@ -399,12 +410,12 @@ describe('アプリ内ブラウザのページが開くポップアップ', () =
       )
       .toEqual({ tried: true, loading: false, url: '' });
     // 中身は、開いたページが書いたもののまま
-    expect(await runIn('/', 'window.noContent.document.body.textContent')).toBe('書いた画面');
+    expect(await readIn('/', 'window.noContent.document.body.textContent')).toBe('書いた画面');
     const title = (await popupState(14))?.title;
     expect(title).toBe(`about:blank (${origin}) — ログイン`);
     expect(title).not.toContain(outside);
     // 開いておける数（1 つのタブから 5 個まで）に当たらないよう閉じる
-    await runIn('/', 'window.noContent.close(); "closed"');
+    await readIn('/', 'window.noContent.close(); "closed"');
     await expect.poll(async () => (await popups())[14]?.closed, { timeout: 10_000 }).toBe(true);
   });
 
