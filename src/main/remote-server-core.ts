@@ -36,8 +36,13 @@ export const HELLO_MS = 5 * 1000;
 export const MAX_MESSAGE_BYTES = REMOTE_MAX_MESSAGE_BYTES;
 // 同時の接続の数の上限
 export const MAX_CLIENTS = 8;
-// 1 つの接続が 10 秒に送れる頼みの数の上限。超えたら切る
-export const MAX_CALLS_PER_10S = 200;
+// 1 つの接続が 10 秒に送れる頼みの数の上限。ログインした相手の頼みで main を詰まらせないためのもの。
+// 超えた頼みは main に渡さずに断る（invoke は失敗の返事を返す）が、接続は切らない（切ると、スマホの画面はつなぎ直して読み直すので、
+// 頼みがかえって増える。200 で切っていたころ、開いた直後のまとめ送りで切られ、つなぎ直しを 2 秒ごとに繰り返した）。
+// スマホの画面は、開いた直後にセッション・ファイル・git などの頼みをまとめて送る（体験版でも 10 秒に 100 回ほど）
+export const MAX_CALLS_PER_10S = 1000;
+// これを超える頼みが 10 秒に来たら、接続を切る（4008。断り続けるだけでは止まらない、壊れた・悪意のある相手）
+export const CUT_CALLS_PER_10S = MAX_CALLS_PER_10S * 5;
 // 送りきれずにたまった量の上限。超えたら、その接続を切る（回線の遅い相手に、知らせがたまり続けないように）
 export const MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
 // 1 つのセッションが同時に持てる券の数（古いものから捨てる）
@@ -654,8 +659,14 @@ export class RemoteServerCore {
     const now = this.now();
     client.calls = client.calls.filter((at) => now - at < 10 * 1000);
     client.calls.push(now);
-    if (client.calls.length > MAX_CALLS_PER_10S) return refuse(4008);
+    if (client.calls.length > CUT_CALLS_PER_10S) return refuse(4008);
     if (typeof message !== 'object' || message === null || Array.isArray(message)) return refuse(4003);
+    if (client.calls.length > MAX_CALLS_PER_10S) {
+      // 多すぎる頼みは、main に渡さずに断る（返事を待っている invoke には失敗を返す）。接続は切らない
+      const m = message as Record<string, unknown>;
+      if (m.kind === 'invoke' && typeof m.id === 'number') this.deliver(client, encodeForClient({ id: m.id, ok: false, error: 'too many requests' }));
+      return;
+    }
     const m = message as Record<string, unknown>;
     const session = this.sessions.get(client.sessionId);
     if (!session || !this.alive(session)) return refuse(4001);

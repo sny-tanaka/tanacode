@@ -81,7 +81,7 @@ import type { WalkthroughControls } from './walkthrough/WalkthroughZone';
 import { MobileBar } from './mobile/MobileBar';
 import { RemoteBrowser } from './preview/RemoteBrowser';
 import { ContextMenu } from './explorer/ContextMenu';
-import { isRemoteMode, rememberSelected, rememberedSelected } from './remote/mode';
+import { isRemoteMode, onRemoteResync, rememberSelected, rememberedSelected } from './remote/mode';
 import { MobileTabs, MobileWaiting, type MobileTab } from './mobile/MobileTabs';
 import { useMobileLayout } from './mobile/useMobileLayout';
 
@@ -416,20 +416,39 @@ export function App() {
   useEffect(() => window.tanacode.sessions.onSelect(select), [select]);
   useEffect(() => window.tanacode.sessions.onNew(startComposing), [startComposing]);
 
+  // 選んだセッションの、待っている質問・許可の確認・タスク・読んだファイルなどを読む。fresh: 手元の値があっても読んだ値で置き換える
+  const loadSelected = useCallback(
+    (sessionId: string, fresh: boolean) => {
+      loadQuestion(sessionId, fresh);
+      loadPermission(sessionId, fresh);
+      loadElicitation(sessionId, fresh);
+      loadWorkflows(sessionId);
+      loadSubagents(sessionId);
+      loadBash(sessionId);
+      loadKnowledge(sessionId, fresh);
+      loadStatusLine(sessionId, fresh);
+      loadChecklists(sessionId);
+    },
+    [loadQuestion, loadPermission, loadElicitation, loadWorkflows, loadSubagents, loadBash, loadKnowledge, loadStatusLine, loadChecklists],
+  );
   useEffect(() => {
     window.tanacode.sessions.focus(selectedId);
-    if (selectedId) {
-      loadQuestion(selectedId);
-      loadPermission(selectedId);
-      loadElicitation(selectedId);
-      loadWorkflows(selectedId);
-      loadSubagents(selectedId);
-      loadBash(selectedId);
-      loadKnowledge(selectedId);
-      loadStatusLine(selectedId);
-      loadChecklists(selectedId);
-    }
-  }, [selectedId, loadQuestion, loadPermission, loadElicitation, loadWorkflows, loadSubagents, loadBash, loadKnowledge, loadStatusLine, loadChecklists]);
+    // スマホの画面では、開いていないセッションの読んだファイル・ステータスラインなどの知らせは届かない（remote-host）ので、選んだら置き換える
+    if (selectedId) loadSelected(selectedId, isRemoteMode());
+  }, [selectedId, loadSelected]);
+  // スマホの画面で、つなぎ直したとき（切れていた間の知らせは届いていない）。開いているセッションの分を読み直す（画面は読み込み直さない）
+  useEffect(
+    () =>
+      onRemoteResync(() => {
+        const id = selectedIdRef.current;
+        window.tanacode.sessions.focus(id);
+        if (id) {
+          loadSelected(id, true);
+          load(id);
+        }
+      }),
+    [loadSelected, load],
+  );
 
   // Claude がアプリ内ブラウザを操作し始めたセッション（帯が消えるまで）と、見ていない間に操作したセッション
   const browsing = useRef(new Set<string>());
@@ -634,6 +653,23 @@ export function App() {
   useEffect(
     () => window.tanacode.workspace.onFilesChanged(({ root, paths }) => reloadFiles(root, new Set(paths))),
     [reloadFiles],
+  );
+  // スマホの画面で、つなぎ直したとき（切れていた間の変化は届いていない）。開いているファイルを全部読み直す
+  useEffect(
+    () =>
+      onRemoteResync(() => {
+        for (const [dir, state] of Object.entries(editorsRef.current)) {
+          const sessionId = sessionsRef.current?.find((s) => s.cwd === dir)?.id ?? (draftRef.current?.cwd === dir ? draftRef.current.id : undefined);
+          if (!sessionId) continue;
+          for (const file of state.files) {
+            void window.tanacode.workspace
+              .readFile(sessionId, file.path)
+              .then((content) => updateEditor(dir, (s) => withOpenFile(s, file.path, content)))
+              .catch(() => {});
+          }
+        }
+      }),
+    [updateEditor],
   );
 
   // 開いているタブを main に知らせる。フォルダの監視では知らせが来ないもの（フォルダの外・out などの監視しないフォルダ・リンク越し）は、

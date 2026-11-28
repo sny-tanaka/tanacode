@@ -305,6 +305,26 @@ describe('RemoteHost', () => {
     expect(t.posted).toHaveLength(1);
   });
 
+  it('開いているセッションの画面にしか出さない知らせ（ステータスライン・読んだファイル・タスク・ワークフロー・サブエージェント）も、開いているセッションの分だけ送る。質問などは全部送る', () => {
+    const t = setup();
+    t.host.addSession(session());
+    t.host.start(CONFIG);
+    t.toHost({ type: 'connected', clientId: 'c1', sessionId: 's1', ticket: t.host.grantTicket('s1') });
+    t.host.setFocus('c1', 'chat-a');
+    t.posted.length = 0;
+    const status = (sessionId: string) => ({ sessionId, info: {} as never });
+    t.host.emit('default', IpcChannel.StatusLineChanged, status('chat-a'));
+    t.host.emit('default', IpcChannel.StatusLineChanged, status('chat-b'));
+    t.host.emit('default', IpcChannel.TasksBashChanged, { sessionId: 'chat-b', tasks: [] });
+    t.host.emit('default', IpcChannel.WorkflowsChanged, { sessionId: 'chat-b', runs: [] });
+    t.host.emit('default', IpcChannel.SubagentsChanged, { sessionId: 'chat-b', runs: [] });
+    t.host.emit('default', IpcChannel.KnowledgeChanged, { sessionId: 'chat-b', knowledge: {} as never });
+    expect(t.posted.map((p) => (p as { payload: { sessionId: string } }).payload.sessionId)).toEqual(['chat-a']);
+    // 答え待ちの数などに使う質問は、開いていないセッションの分も送る
+    t.host.emit('default', IpcChannel.QuestionChanged, { sessionId: 'chat-b', question: null });
+    expect(t.posted).toHaveLength(2);
+  });
+
   it('多い知らせ（subscribe）は、頼んだ接続にだけ送る。subscribe でないチャンネルは頼めない', () => {
     const t = setup();
     t.host.addSession(session());

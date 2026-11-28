@@ -9,6 +9,8 @@ import { errorMessage } from '../errorMessage';
 import { clickOnEnter, keyList, keyRow } from '../layout/keyRow';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 import { TREE_FILE_TYPE } from '../editor/dropFiles';
+import { isRemoteMode, onRemoteResync, REMOTE_FILES_DELAY_MS } from '../remote/mode';
+import { sameJson } from '../sameJson';
 
 // ファイル操作（名前の変更・ゴミ箱）に合わせて、開いているタブを直すもの（App）。path はツリーの行のパス（そのものと、その中のファイル）
 export type ExplorerFileOps = {
@@ -276,40 +278,62 @@ function RootTree({
   // root からの相対パスを、ツリーの行のパスにする
   const pathOf = useCallback((rel: string) => (base ? `${base}/${rel}` : rel), [base]);
 
-  const load = useCallback(
-    async (dir: string) => {
-      const entries = await window.tanacode.workspace.listDir(sessionId, dir).catch(() => null);
-      setChildren((prev) => {
-        const next = new Map(prev);
-        if (entries) next.set(dir, entries);
-        else next.delete(dir);
-        return next;
-      });
-    },
-    [sessionId],
+  // 読んだフォルダの中身を入れる。中身が前と同じフォルダは入れ替えない（ファイルの変化の知らせ・つなぎ直しで読み直しても、
+  // 変わっていなければツリーを描き直さない）。何も変わらなければ、Map ごと前のまま
+  const apply = useCallback((read: [string, DirEntry[] | null][]) => {
+    setChildren((prev) => {
+      let next: Map<string, DirEntry[]> | null = null;
+      for (const [dir, entries] of read) {
+        // 読めなかった（切れた・断られた）フォルダは、前の中身を残す（消すと、つなぎ直しても読み直す先から外れる）
+        if (!entries || sameJson(prev.get(dir), entries)) continue;
+        next ??= new Map(prev);
+        next.set(dir, entries);
+      }
+      return next ?? prev;
+    });
+  }, []);
+  const readDir = useCallback((dir: string) => window.tanacode.workspace.listDir(sessionId, dir).catch(() => null), [sessionId]);
+  const load = useCallback(async (dir: string) => apply([[dir, await readDir(dir)]]), [apply, readDir]);
+  // いくつものフォルダを読み、返ったものをまとめて 1 回で入れる（フォルダごとに描き直さない）
+  const loadAll = useCallback(
+    async (dirs: Iterable<string>) => apply(await Promise.all([...dirs].map(async (dir): Promise<[string, DirEntry[] | null]> => [dir, await readDir(dir)]))),
+    [apply, readDir],
   );
 
   useEffect(() => {
     if (!read) void load(base);
   }, [load, base, read]);
 
-  // ファイルの追加・削除を反映するため、変更があった場所の親フォルダを読み直す
-  useEffect(
-    () =>
-      window.tanacode.workspace.onFilesChanged((payload) => {
-        if (payload.root !== root) return;
-        const dirs = new Set<string>();
-        for (const rel of payload.paths) {
-          const path = pathOf(rel);
-          dirs.add(parentOf(path));
-          dirs.add(path);
-        }
-        dirs.forEach((dir) => {
-          if (childrenRef.current.has(dir)) void load(dir);
-        });
-      }),
-    [root, pathOf, load],
-  );
+  // ファイルの追加・削除を反映するため、変更があった場所の親フォルダを読み直す。
+  // スマホの画面では、短い間に続いた変化をまとめて、フォルダごとに 1 回だけ読む（並行して動くセッションがファイルを書き続けると、
+  // 知らせのたびに読む頼みが続き、通信量と Mac の負荷が増える）
+  useEffect(() => {
+    const waiting = new Set<string>();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const flush = () => {
+      timer = null;
+      void loadAll([...waiting].filter((dir) => childrenRef.current.has(dir)));
+      waiting.clear();
+    };
+    const off = window.tanacode.workspace.onFilesChanged((payload) => {
+      if (payload.root !== root) return;
+      for (const rel of payload.paths) {
+        const path = pathOf(rel);
+        waiting.add(parentOf(path));
+        waiting.add(path);
+      }
+      if (!isRemoteMode()) return flush();
+      timer ??= setTimeout(flush, REMOTE_FILES_DELAY_MS);
+    });
+    // スマホの画面で、つなぎ直したとき（切れていた間の変化は届いていない）。開いているフォルダを読み直す
+    // 一番上のフォルダも足す（開いた直後に切れて、まだ読めていなくても戻す）
+    const offResync = onRemoteResync(() => void loadAll(new Set([base, ...childrenRef.current.keys()])));
+    return () => {
+      off();
+      offResync();
+      if (timer) clearTimeout(timer);
+    };
+  }, [root, base, pathOf, loadAll]);
 
   // 開いたファイルがツリーで見えるよう、親フォルダを展開する
   useEffect(() => {
@@ -319,10 +343,10 @@ function RootTree({
     const parts = (base ? activePath.slice(base.length + 1) : activePath).split('/').slice(0, -1);
     const ancestors = parts.map((_, i) => pathOf(parts.slice(0, i + 1).join('/')));
     setExpanded((prev) => (ancestors.every((dir) => prev.has(dir)) ? prev : new Set([...prev, ...ancestors])));
-    ancestors.forEach((dir) => {
-      if (!childrenRef.current.has(dir)) void load(dir);
-    });
-  }, [activePath, base, pathOf, load]);
+    // まだ読んでいない親フォルダを読み、まとめて 1 回で入れる（フォルダごとに描き直さない）
+    const unread = ancestors.filter((dir) => !childrenRef.current.has(dir));
+    if (unread.length > 0) void loadAll(unread);
+  }, [activePath, base, pathOf, loadAll]);
 
   // 変更のあるファイルを含むフォルダ
   const changedDirs = useMemo(() => {

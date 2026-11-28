@@ -36,6 +36,15 @@ export type RemoteHostDeps = {
   auth: (request: AuthRequest) => AuthReplies[keyof AuthReplies];
 };
 
+// 開いているセッションの画面にしか出さない知らせ（スマホの画面は、選んだセッションを開いたときに頼んで読み直す。App の loadSelected）
+const FOCUSED_ONLY = new Set<keyof IpcEvent>([
+  IpcChannel.StatusLineChanged,
+  IpcChannel.KnowledgeChanged,
+  IpcChannel.TasksBashChanged,
+  IpcChannel.WorkflowsChanged,
+  IpcChannel.SubagentsChanged,
+]);
+
 // focus: その接続（スマホの画面）が開いているセッション（チャットの知らせは、これの分だけ送る。通信量を増やさない）
 // visible: その接続の画面が前に出ているか（スマホが知らせる。はじめは出ているとする）
 type Client = { sessionId: string; subscriptions: Set<string>; focus: string | null; visible: boolean };
@@ -242,8 +251,9 @@ export class RemoteHost {
       if (clientId === except) continue;
       if (!this.sessions.get(client.sessionId)?.profileIds.includes(profileId)) continue;
       if (use === 'subscribe' && !client.subscriptions.has(channel)) continue;
-      // チャットの知らせは、その接続が開いているセッションの分だけ（ほかのセッションは、開いたときに頼んで読み直す）
-      if (channel === IpcChannel.ChatEvents && (payload as IpcEvent[typeof IpcChannel.ChatEvents]).sessionId !== client.focus) continue;
+      // チャットと、開いているセッションの画面にしか出さない知らせ（FOCUSED_ONLY）は、その接続が開いているセッションの分だけ
+      // （ほかのセッションは、開いたときに頼んで読み直す。並行して動くセッションが多いと、知らせが続いて通信量と描き直しが増えるため）
+      if ((channel === IpcChannel.ChatEvents || FOCUSED_ONLY.has(channel)) && (payload as { sessionId: string }).sessionId !== client.focus) continue;
       clientIds.push(clientId);
     }
     if (clientIds.length > 0) this.child.post({ type: 'event', clientIds, channel, payload, profileId });

@@ -10,31 +10,21 @@ export function isRemoteMode(): boolean {
   return remote;
 }
 
-// つなぎ直して画面を読み込み直す前に出す知らせ（チャットの入力欄が、打ちかけの文を控える）
-export const BEFORE_RELOAD = 'tanacode:remote-before-reload';
-const DRAFTS_KEY = 'tanacode.remote.drafts';
+// つなぎ直した知らせ（Issue #464）。切れていた間の知らせは届いていないので、画面の部品が、取りこぼしたもの（セッションの一覧・
+// 開いているセッションのチャットや待っている質問など・開いているパネルの中身）だけを読み直す。画面は読み込み直さない
+// （打ちかけの文・開いているタブ・スクロールの位置はそのまま。読み込み直すと、頼みをまとめて送り直すことにもなる）
+const resyncListeners = new Set<() => void>();
 
-export type Draft = { text: string; attachments: string[]; pastes: string[] };
-
-// 読み込み直す前に、セッションごとの下書きを控える（同じタブの間だけ残す sessionStorage）
-export function saveDrafts(drafts: Record<string, Draft>): void {
-  try {
-    sessionStorage.setItem(DRAFTS_KEY, JSON.stringify(drafts));
-  } catch {
-    // 控えられなくても、読み込み直しは止めない
-  }
+export function onRemoteResync(listener: () => void): () => void {
+  resyncListeners.add(listener);
+  return () => resyncListeners.delete(listener);
 }
 
-// 控えた下書きを 1 回だけ取り出す（無ければ空）
-export function takeDrafts(): Record<string, Draft> {
-  try {
-    const text = sessionStorage.getItem(DRAFTS_KEY);
-    sessionStorage.removeItem(DRAFTS_KEY);
-    const value = text ? (JSON.parse(text) as unknown) : null;
-    return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, Draft>) : {};
-  } catch {
-    return {};
-  }
+// スマホの画面で、ファイルの変化の知らせを受けて読み直すまで待つ時間。続いた変化をまとめて 1 回だけ読む
+export const REMOTE_FILES_DELAY_MS = 500;
+
+export function emitRemoteResync(): void {
+  for (const listener of [...resyncListeners]) listener();
 }
 
 // スマホで見ているセッション。画面を読み込み直したとき（つなぎ直したとき・iOS が裏に回した画面を閉じて開き直したとき）に、

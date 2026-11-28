@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { t } from '@shared/i18n';
 import type { BrowserMirrorInput, BrowserMirrorTab } from '@shared/ipc';
 import { ArrowLeftIcon, ArrowRightIcon, IconButton, ReloadIcon } from '../icons';
-import { traffic } from '../remote/mode';
+import { onRemoteResync, traffic } from '../remote/mode';
 import { normalizeUrl } from './PreviewPane';
 
 // スマホの画面のブラウザ（Issue #464）。Mac のアプリ内ブラウザのタブを映す（ミラーリング）。決めたこと:
@@ -99,9 +99,16 @@ export function RemoteBrowser({ sessionId, visible }: Props) {
     };
     document.addEventListener('visibilitychange', hide);
     const meter = setInterval(() => setUsed(traffic()), 1000);
+    // つなぎ直したとき: main は切れた接続の映しを止めている（絵が来なくなる）ので、映していない表示に戻す（押せばまた映す）
+    const offResync = onRemoteResync(() => {
+      setMirroring(false);
+      setFrame(null);
+      loadTabs();
+    });
     return () => {
       alive = false;
       off();
+      offResync();
       clearInterval(meter);
       document.removeEventListener('visibilitychange', hide);
       void window.tanacode.browser.mirrorStop();

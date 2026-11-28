@@ -1,13 +1,15 @@
 import { useCallback, useEffect } from 'react';
 import { useSessionValues } from '../sessionValues';
 import type { SessionKnowledge } from '@shared/knowledge';
+import { keepIfSame } from '../sameJson';
 
 const NO_KNOWLEDGE: SessionKnowledge = { files: {}, contextTokens: null };
 
 // セッションごとの、Claude が読んだ・書いたファイルとコンテキストの使用量。描き直すのは選択中のセッションが変わったときだけ
 export function useSessionKnowledge(selectedId: string | null, listed: ReadonlySet<string> | null): {
   knowledgeOf: (sessionId: string | null) => SessionKnowledge;
-  load: (sessionId: string) => void;
+  // fresh: 手元の値があっても、読んだ値で置き換える（つなぎ直したあとに、取りこぼした変化を拾う。スマホの画面）
+  load: (sessionId: string, fresh?: boolean) => void;
 } {
   const { valueOf, update } = useSessionValues<SessionKnowledge, SessionKnowledge>(selectedId, listed, NO_KNOWLEDGE);
   useEffect(
@@ -24,8 +26,8 @@ export function useSessionKnowledge(selectedId: string | null, listed: ReadonlyS
     [update],
   );
   const load = useCallback(
-    (sessionId: string) => {
-      void window.tanacode.knowledge.get(sessionId).then((k) => update(sessionId, (prev) => prev ?? k));
+    (sessionId: string, fresh = false) => {
+      void window.tanacode.knowledge.get(sessionId).then((k) => update(sessionId, (prev) => (prev === undefined ? k : fresh ? keepIfSame(prev, k) : prev)));
     },
     [update],
   );

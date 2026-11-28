@@ -10,6 +10,8 @@ import { useOpenInBrowser } from './openInBrowser';
 import { CANCEL_PICKER_SCRIPT, describePicked, pickerScript, type PickedElement } from './picker';
 import { CredentialHint, useCredentialHint } from './CredentialHint';
 import { PopupCanvas } from './PopupCanvas';
+import { onRemoteResync } from '../remote/mode';
+import { keepIfSame } from '../sameJson';
 
 // Electron の <webview> のうち、ここで使うもの
 type Webview = HTMLElement & {
@@ -299,6 +301,16 @@ export const PreviewPane = memo(function PreviewPane({ sessionId, visible, liveS
     // 画面を作り直したとき（ウィンドウを閉じて開き直した）も、頼まれている操作の帯を出す
     void window.tanacode.browser.asks().then((list) =>
       setAsks((prev) => ({ ...Object.fromEntries(list.flatMap((c) => (c.ask ? [[c.sessionId, c.ask]] : []))), ...prev })),
+    );
+    // スマホの画面で、つなぎ直したとき（切れていた間に開いた・閉じたポップアップと、頼まれた操作は届いていない）。
+    // ポップアップは変わったときだけ入れ替える（popupsChanged）。頼まれている操作は、今の一覧で置き換える（変わっていなければ入れ替えない）
+    offs.push(
+      onRemoteResync(() => {
+        void window.tanacode.browser.popups().then((list) => list.forEach(popupsChanged));
+        void window.tanacode.browser.asks().then((list) =>
+          setAsks((prev) => keepIfSame(prev, Object.fromEntries(list.flatMap((c) => (c.ask ? [[c.sessionId, c.ask]] : []))))),
+        );
+      }),
     );
     return () => offs.forEach((off) => off());
     // eslint-disable-next-line react-hooks/exhaustive-deps

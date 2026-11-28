@@ -4,7 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { bracketedPaste, stripControlChars } from '@shared/paste';
 import type { SessionState } from '@shared/session-tools';
 import { xtermOptions } from './xterm';
-import { isRemoteMode } from '../remote/mode';
+import { isRemoteMode, onRemoteResync } from '../remote/mode';
 import { MobileKeys, useCtrlKey } from './MobileKeys';
 
 type Term = { term: Terminal; fit: FitAddon; element: HTMLDivElement; opened: boolean };
@@ -192,17 +192,22 @@ function RemoteClaudeScreen({ sessionId }: { sessionId: string }) {
     }
     // 頼んだあとに届いた出力は写しのあとに続くので、写しが届いたら、それまでに書いたものを消して写しを書く
     let alive = true;
-    window.tanacode.pty
-      .snapshot(sessionId)
-      .then((snapshot) => {
-        if (!alive || !snapshot) return;
-        t.term.reset();
-        t.term.resize(snapshot.cols, snapshot.rows);
-        t.term.write(snapshot.screen);
-      })
-      .catch(() => {});
+    const redraw = () =>
+      void window.tanacode.pty
+        .snapshot(sessionId)
+        .then((snapshot) => {
+          if (!alive || !snapshot) return;
+          t.term.reset();
+          t.term.resize(snapshot.cols, snapshot.rows);
+          t.term.write(snapshot.screen);
+        })
+        .catch(() => {});
+    redraw();
+    // つなぎ直したとき（切れていた間の出力は届いていない）も、今の画面を読み直す
+    const offResync = onRemoteResync(redraw);
     return () => {
       alive = false;
+      offResync();
       t.element.remove();
     };
   }, [sessionId]);

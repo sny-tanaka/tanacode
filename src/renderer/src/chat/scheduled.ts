@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ScheduledMessage } from '@shared/scheduled';
+import { onRemoteResync } from '../remote/mode';
+import { keepIfSame } from '../sameJson';
 
 const NONE: ScheduledMessage[] = [];
 
@@ -16,7 +18,12 @@ export function useScheduledMessages(): ScheduledMessage[] {
     void window.tanacode.scheduled.list().then((list) => {
       if (!changed && list) setMessages(list);
     });
-    return off;
+    // スマホの画面で、つなぎ直したとき（切れていた間の変化は届いていない）。変わっていなければ入れ替えない
+    const offResync = onRemoteResync(() => void window.tanacode.scheduled.list().then((list) => list && setMessages((prev) => keepIfSame(prev, list))));
+    return () => {
+      off();
+      offResync();
+    };
   }, []);
   return messages;
 }

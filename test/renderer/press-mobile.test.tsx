@@ -5,8 +5,10 @@ import type { SessionSummary } from '@shared/ipc';
 import { MobileBar } from '../../src/renderer/src/mobile/MobileBar';
 import { MobileTabs, MobileWaiting } from '../../src/renderer/src/mobile/MobileTabs';
 import { useMobileLayout } from '../../src/renderer/src/mobile/useMobileLayout';
-import { setRemoteConnected, setRemoteMode } from '../../src/renderer/src/remote/mode';
+import { emitRemoteResync, onRemoteResync, setRemoteConnected, setRemoteMode } from '../../src/renderer/src/remote/mode';
 import { MobileKeys, withCtrl } from '../../src/renderer/src/terminal/MobileKeys';
+import { useSessions } from '../../src/renderer/src/sessions/useSessions';
+import { mockApi } from './mock-api';
 import './dom';
 
 // スマホの画面の配置（上の帯・下のタブ・答え待ちの帯・ターミナルの補助キー）を押して、効いたことを確かめる
@@ -127,5 +129,36 @@ describe('useMobileLayout', () => {
     expect([style.getPropertyValue('--app-height'), style.getPropertyValue('--app-top')]).toEqual(['450px', '300px']);
     unmount();
     expect(viewport.removeEventListener).toHaveBeenCalledWith('scroll', expect.any(Function));
+  });
+});
+
+describe('onRemoteResync', () => {
+  it('つなぎ直した知らせを、聞いている部品に届ける。外したら届かない', () => {
+    const heard = vi.fn();
+    const off = onRemoteResync(heard);
+    emitRemoteResync();
+    expect(heard).toHaveBeenCalledTimes(1);
+    off();
+    emitRemoteResync();
+    expect(heard).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('つなぎ直したときの読み直しで、描き直しを増やさない', () => {
+  it('セッションの一覧は、読み直した一覧が前と同じなら入れ替えない（描き直さない）。違えば入れ替える', async () => {
+    const list = [{ id: 's1', title: 'パン' }];
+    let reply: unknown = list;
+    const api = mockApi({ 'sessions.list': () => Promise.resolve(JSON.parse(JSON.stringify(reply))), 'sessions.onChanged': () => () => {} });
+    api.install();
+    const { result } = renderHook(() => useSessions());
+    await act(async () => {});
+    const first = result.current;
+    expect(first).toEqual(list);
+    // 同じオブジェクトのまま（これを使う App・一覧は描き直されない）
+    await act(async () => emitRemoteResync());
+    expect(result.current).toBe(first);
+    reply = [{ id: 's1', title: '米' }];
+    await act(async () => emitRemoteResync());
+    expect(result.current).toEqual([{ id: 's1', title: '米' }]);
   });
 });

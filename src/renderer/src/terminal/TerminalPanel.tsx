@@ -14,7 +14,7 @@ import { codeBlock, stripControlChars } from '../chat/sanitize';
 import { readSharedPref, useSharedPrefChange, writeSharedPref } from '../sharedPrefs';
 import { useRunInTerminal } from './runInTerminal';
 import { xtermOptions } from './xterm';
-import { isRemoteMode } from '../remote/mode';
+import { isRemoteMode, onRemoteResync } from '../remote/mode';
 import { MobileKeys, useCtrlKey } from './MobileKeys';
 
 // task: アプリが動かしたコマンドのタブ（worktree の npm install・yarn install など。失敗した・入力を待っているように見える・人が見ると言ったときだけ
@@ -186,23 +186,28 @@ export const TerminalPanel = memo(function TerminalPanel({ sessionId, waiting = 
     const offResized = window.tanacode.shell.onResized(({ id, cols, rows }) => xterms.current.get(id)?.term.resize(cols, rows));
     // 頼んだあとに届いた出力は写しのあとに続くので、写しが届いたら、それまでに書いたものを消して写しを書く
     let alive = true;
-    window.tanacode.shell
-      .attach()
-      .then((list) => {
-        if (!alive) return;
-        for (const s of list ?? []) {
-          const x = xterms.current.get(s.id);
-          if (!x) continue;
-          x.term.reset();
-          x.term.resize(s.cols, s.rows);
-          x.term.write(s.screen);
-        }
-      })
-      .catch(() => {});
+    const redraw = () =>
+      void window.tanacode.shell
+        .attach()
+        .then((list) => {
+          if (!alive) return;
+          for (const s of list ?? []) {
+            const x = xterms.current.get(s.id);
+            if (!x) continue;
+            x.term.reset();
+            x.term.resize(s.cols, s.rows);
+            x.term.write(s.screen);
+          }
+        })
+        .catch(() => {});
+    redraw();
+    // つなぎ直したとき（切れていた間の出力は届いていない）も、今の画面を読み直す
+    const offResync = onRemoteResync(redraw);
     return () => {
       alive = false;
       offData();
       offResized();
+      offResync();
     };
   }, [streaming]);
 
