@@ -326,13 +326,14 @@ function RootTree({
       timer ??= setTimeout(flush, REMOTE_FILES_DELAY_MS);
     });
     // スマホの画面で、つなぎ直したとき（切れていた間の変化は届いていない）。開いているフォルダを読み直す
-    const offResync = onRemoteResync(() => void loadAll(childrenRef.current.keys()));
+    // 一番上のフォルダも足す（開いた直後に切れて、まだ読めていなくても戻す）
+    const offResync = onRemoteResync(() => void loadAll(new Set([base, ...childrenRef.current.keys()])));
     return () => {
       off();
       offResync();
       if (timer) clearTimeout(timer);
     };
-  }, [root, pathOf, loadAll]);
+  }, [root, base, pathOf, loadAll]);
 
   // 開いたファイルがツリーで見えるよう、親フォルダを展開する
   useEffect(() => {
