@@ -5,7 +5,7 @@ import type { SessionSummary } from '@shared/ipc';
 import { MobileBar } from '../../src/renderer/src/mobile/MobileBar';
 import { MobileTabs, MobileWaiting } from '../../src/renderer/src/mobile/MobileTabs';
 import { useMobileLayout } from '../../src/renderer/src/mobile/useMobileLayout';
-import { RELOAD_GAP_MS, setRemoteConnected, setRemoteMode, shouldReloadAfterReconnect } from '../../src/renderer/src/remote/mode';
+import { emitRemoteResync, onRemoteResync, setRemoteConnected, setRemoteMode } from '../../src/renderer/src/remote/mode';
 import { MobileKeys, withCtrl } from '../../src/renderer/src/terminal/MobileKeys';
 import './dom';
 
@@ -130,16 +130,14 @@ describe('useMobileLayout', () => {
   });
 });
 
-describe('shouldReloadAfterReconnect', () => {
-  it('つなぎ直したときの読み込み直しは、前に読み込み直してから間もなければしない（切れては読み込み直す、を繰り返さない）', () => {
-    sessionStorage.clear();
-    const t = 1_000_000;
-    expect(shouldReloadAfterReconnect(t)).toBe(true);
-    // 読み込み直した直後にまた切れた（2 秒後・14 秒後）: 読み込み直さない
-    expect(shouldReloadAfterReconnect(t + 2000)).toBe(false);
-    expect(shouldReloadAfterReconnect(t + RELOAD_GAP_MS - 1)).toBe(false);
-    // 間が空いたら、また読み込み直す
-    expect(shouldReloadAfterReconnect(t + RELOAD_GAP_MS)).toBe(true);
-    sessionStorage.clear();
+describe('onRemoteResync', () => {
+  it('つなぎ直した知らせを、聞いている部品に届ける。外したら届かない', () => {
+    const heard = vi.fn();
+    const off = onRemoteResync(heard);
+    emitRemoteResync();
+    expect(heard).toHaveBeenCalledTimes(1);
+    off();
+    emitRemoteResync();
+    expect(heard).toHaveBeenCalledTimes(1);
   });
 });

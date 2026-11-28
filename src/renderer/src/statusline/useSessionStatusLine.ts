@@ -5,7 +5,8 @@ import { useSessionValues } from '../sessionValues';
 // セッションごとの statusLine（モデル・コンテキスト・利用枠）。応答のたびに更新される。描き直すのは選択中のセッションが変わったときだけ
 export function useSessionStatusLine(selectedId: string | null, listed: ReadonlySet<string> | null): {
   statusLineOf: (sessionId: string | null) => StatusLineInfo | null;
-  load: (sessionId: string) => void;
+  // fresh: 手元の値があっても、読んだ値で置き換える（つなぎ直したあとに、取りこぼした変化を拾う。スマホの画面）
+  load: (sessionId: string, fresh?: boolean) => void;
 } {
   const { valueOf, update } = useSessionValues<StatusLineInfo, null>(selectedId, listed, null);
   useEffect(
@@ -13,8 +14,8 @@ export function useSessionStatusLine(selectedId: string | null, listed: Readonly
     [update],
   );
   const load = useCallback(
-    (sessionId: string) => {
-      void window.tanacode.statusLine.get(sessionId).then((info) => info && update(sessionId, (prev) => prev ?? info));
+    (sessionId: string, fresh = false) => {
+      void window.tanacode.statusLine.get(sessionId).then((info) => info && update(sessionId, (prev) => (fresh ? info : (prev ?? info))));
     },
     [update],
   );

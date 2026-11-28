@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import type { RemoteSession, ServerMessage } from '@shared/remote-protocol';
-import { IDLE_MS, MAX_CALLS_PER_10S, MAX_TICKETS_PER_SESSION, RemoteServerCore, SESSION_COOKIE, TICKET_MS } from '../src/main/remote-server-core';
+import { CUT_CALLS_PER_10S, IDLE_MS, MAX_CALLS_PER_10S, MAX_TICKETS_PER_SESSION, RemoteServerCore, SESSION_COOKIE, TICKET_MS } from '../src/main/remote-server-core';
 
 // 遠隔サーバーの中身（src/main/remote-server-core.ts）を、本物の HTTP・WebSocket で動かす（127.0.0.1 の空いたポート）
 
@@ -583,10 +583,15 @@ describe('WebSocket の口', () => {
     expect(await client.closed).toBe(4003);
   });
 
-  it('頼みが多すぎたら、切る（4008）', async () => {
-    const { port } = await start();
+  it('頼みが多すぎたら、main に渡さずに断る（invoke には失敗を返す）が、接続は切らない。断り続けても止まらないほど多ければ、切る（4008）', async () => {
+    const { port, posted } = await start();
     const client = await connect(port);
-    for (let i = 0; i <= MAX_CALLS_PER_10S; i++) client.ws.send(JSON.stringify({ id: i, kind: 'send', profileId: 'default', channel: 'a', args: [] }));
+    for (let i = 0; i < MAX_CALLS_PER_10S; i++) client.ws.send(JSON.stringify({ id: i, kind: 'send', profileId: 'default', channel: 'a', args: [] }));
+    client.ws.send(JSON.stringify({ id: 99999, kind: 'invoke', profileId: 'default', channel: 'a', args: [] }));
+    await waitFor(() => client.messages.find((m) => (m as { id?: number }).id === 99999));
+    expect(client.messages.find((m) => (m as { id?: number }).id === 99999)).toEqual({ id: 99999, ok: false, error: 'too many requests' });
+    expect(posted.filter((m) => m.type === 'call' && (m as { id: number }).id === 99999)).toEqual([]);
+    for (let i = MAX_CALLS_PER_10S + 1; i <= CUT_CALLS_PER_10S; i++) client.ws.send(JSON.stringify({ id: i, kind: 'send', profileId: 'default', channel: 'a', args: [] }));
     expect(await client.closed).toBe(4008);
   });
 
@@ -644,7 +649,7 @@ describe('WebSocket の口', () => {
   it('subscribe の伝文も、頻度の上限に数える', async () => {
     const { port } = await start();
     const client = await connect(port);
-    for (let i = 0; i <= MAX_CALLS_PER_10S; i++) client.ws.send(JSON.stringify({ type: 'subscribe', channels: [] }));
+    for (let i = 0; i <= CUT_CALLS_PER_10S; i++) client.ws.send(JSON.stringify({ type: 'subscribe', channels: [] }));
     expect(await client.closed).toBe(4008);
   });
 

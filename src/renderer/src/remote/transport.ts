@@ -19,6 +19,18 @@ export const QUEUE_MAX = 100;
 export const QUEUE_MS = 30 * 1000;
 // つなぎ直したときに送り直すもの（遠隔サーバーが接続ごとに覚えるもの。最後の 1 つ）
 const RESEND_ON_READY = new Set<string>([IpcChannel.SessionsFocus]);
+// 読むだけの頼み。同じ引数の頼みの返事を待っている間に、もう一度頼まれたら、送らずに同じ返事を返す（ファイルの変化の知らせが続くと、
+// エクスプローラー・git の状態・開いているファイルが同じものを何度も読む。並行して動くセッションが多いと、頼みが増え続けるため）。
+// 書き換える頼みは、まとめない（それぞれ送る）
+const COALESCE = new Set<string>([
+  IpcChannel.ListDir,
+  IpcChannel.ReadFile,
+  IpcChannel.GitState,
+  IpcChannel.GitBaseline,
+  IpcChannel.WorkspaceInfo,
+  IpcChannel.WorkspaceClaudeSettings,
+  IpcChannel.SessionsSnapshot,
+]);
 // つなぎ直すまでの間（失敗が続くと伸ばす）
 const RETRY_MS = [500, 1000, 2000, 5000, 10000];
 
@@ -66,6 +78,8 @@ export class RemoteTransport {
   private readonly held = new Map<string, unknown>();
   private readonly queue: { id: number | null; text: string; at: number }[] = [];
   private readonly resend = new Map<string, unknown[]>();
+  // 返事を待っている読むだけの頼み（チャンネルと引数 → 返事）
+  private readonly inFlight = new Map<string, Promise<unknown>>();
   private everReady = false;
   private readyWaiters: ((ready: RemoteReady) => void)[] = [];
   private readonly fetchImpl: typeof fetch;
@@ -126,6 +140,18 @@ export class RemoteTransport {
   private call(kind: 'invoke' | 'send', channel: string, args: unknown[]): Promise<unknown> {
     // 遠隔では呼べないもの（Mac だけのもの・まだ置き換えていないもの）は、送らずに断る
     if (REMOTE_CHANNELS[channel as keyof typeof REMOTE_CHANNELS]?.use !== 'same') return Promise.reject(new Error(`${channel} is not available on remote`));
+    if (kind === 'invoke' && COALESCE.has(channel)) {
+      const key = `${channel}\0${JSON.stringify(args)}`;
+      const waiting = this.inFlight.get(key);
+      if (waiting) return waiting;
+      const result = this.send(kind, channel, args).finally(() => this.inFlight.delete(key));
+      this.inFlight.set(key, result);
+      return result;
+    }
+    return this.send(kind, channel, args);
+  }
+
+  private send(kind: 'invoke' | 'send', channel: string, args: unknown[]): Promise<unknown> {
     const id = this.nextId++;
     const active = this.now() - this.lastInput < ACTIVE_MS;
     const text = JSON.stringify({ id, kind, profileId: this.profileId, channel, args: args.map(encode), active });

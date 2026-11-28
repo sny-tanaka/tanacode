@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { unreadCount, type Checklist, type ChecklistUnread } from '@shared/checklist';
 import { t } from '@shared/i18n';
 import { errorMessage } from '../errorMessage';
+import { onRemoteResync } from '../remote/mode';
 import { useSessionValues } from '../sessionValues';
 
 const NO_LISTS: Checklist[] = [];
@@ -28,8 +29,15 @@ export function useChecklists(selectedId: string | null, listed: ReadonlySet<str
     [update],
   );
   useEffect(() => {
-    void window.tanacode.checklist.unread().then(setUnread, () => {});
-    return window.tanacode.checklist.onChanged(({ sessionId, lists }) => set(sessionId, lists));
+    const readUnread = () => void window.tanacode.checklist.unread().then(setUnread, () => {});
+    readUnread();
+    const off = window.tanacode.checklist.onChanged(({ sessionId, lists }) => set(sessionId, lists));
+    // スマホの画面で、つなぎ直したとき（切れていた間の、ほかのセッションの未読の数の変化は届いていない）
+    const offResync = onRemoteResync(readUnread);
+    return () => {
+      off();
+      offResync();
+    };
   }, [set]);
   const load = useCallback(
     (sessionId: string) => {

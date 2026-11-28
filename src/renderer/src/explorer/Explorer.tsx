@@ -9,6 +9,7 @@ import { errorMessage } from '../errorMessage';
 import { clickOnEnter, keyList, keyRow } from '../layout/keyRow';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 import { TREE_FILE_TYPE } from '../editor/dropFiles';
+import { isRemoteMode, onRemoteResync, REMOTE_FILES_DELAY_MS } from '../remote/mode';
 
 // ファイル操作（名前の変更・ゴミ箱）に合わせて、開いているタブを直すもの（App）。path はツリーの行のパス（そのものと、その中のファイル）
 export type ExplorerFileOps = {
@@ -293,23 +294,37 @@ function RootTree({
     if (!read) void load(base);
   }, [load, base, read]);
 
-  // ファイルの追加・削除を反映するため、変更があった場所の親フォルダを読み直す
-  useEffect(
-    () =>
-      window.tanacode.workspace.onFilesChanged((payload) => {
-        if (payload.root !== root) return;
-        const dirs = new Set<string>();
-        for (const rel of payload.paths) {
-          const path = pathOf(rel);
-          dirs.add(parentOf(path));
-          dirs.add(path);
-        }
-        dirs.forEach((dir) => {
-          if (childrenRef.current.has(dir)) void load(dir);
-        });
-      }),
-    [root, pathOf, load],
-  );
+  // ファイルの追加・削除を反映するため、変更があった場所の親フォルダを読み直す。
+  // スマホの画面では、短い間に続いた変化をまとめて、フォルダごとに 1 回だけ読む（並行して動くセッションがファイルを書き続けると、
+  // 知らせのたびに読む頼みが続き、通信量と Mac の負荷が増える）
+  useEffect(() => {
+    const waiting = new Set<string>();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const flush = () => {
+      timer = null;
+      waiting.forEach((dir) => {
+        if (childrenRef.current.has(dir)) void load(dir);
+      });
+      waiting.clear();
+    };
+    const off = window.tanacode.workspace.onFilesChanged((payload) => {
+      if (payload.root !== root) return;
+      for (const rel of payload.paths) {
+        const path = pathOf(rel);
+        waiting.add(parentOf(path));
+        waiting.add(path);
+      }
+      if (!isRemoteMode()) return flush();
+      timer ??= setTimeout(flush, REMOTE_FILES_DELAY_MS);
+    });
+    // スマホの画面で、つなぎ直したとき（切れていた間の変化は届いていない）。開いているフォルダを読み直す
+    const offResync = onRemoteResync(() => childrenRef.current.forEach((_, dir) => void load(dir)));
+    return () => {
+      off();
+      offResync();
+      if (timer) clearTimeout(timer);
+    };
+  }, [root, pathOf, load]);
 
   // 開いたファイルがツリーで見えるよう、親フォルダを展開する
   useEffect(() => {

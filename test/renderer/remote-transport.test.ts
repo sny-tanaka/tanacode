@@ -95,6 +95,32 @@ describe('RemoteTransport', () => {
     t.socket().onmessage?.({ data: 'not json' });
   });
 
+  it('読むだけの同じ頼みが返事を待っている間に重なったら、送らずに同じ返事を返す。返ったあと・引数が違う・書き換える頼みは、それぞれ送る', async () => {
+    const t = setup();
+    void t.transport.start();
+    const api = t.transport.api(() => '', () => 'ja');
+    t.transport.useProfile('p1');
+    await vi.waitFor(() => expect(t.socket().sent).toHaveLength(1));
+    t.socket().reply({ type: 'ready', profileIds: ['p1'], language: 'ja' });
+    const a = api.invoke(IpcChannel.ListDir, 's1', 'src');
+    const b = api.invoke(IpcChannel.ListDir, 's1', 'src');
+    const other = api.invoke(IpcChannel.ListDir, 's1', 'test');
+    const listDirs = () => t.socket().sent.filter((m) => (m as { channel?: string }).channel === IpcChannel.ListDir);
+    expect(listDirs()).toHaveLength(2);
+    t.socket().reply({ id: 1, ok: true, value: ['a.ts'] });
+    t.socket().reply({ id: 2, ok: true, value: ['b.ts'] });
+    await expect(a).resolves.toEqual(['a.ts']);
+    await expect(b).resolves.toEqual(['a.ts']);
+    await expect(other).resolves.toEqual(['b.ts']);
+    // 返ったあとは、また送る
+    void api.invoke(IpcChannel.ListDir, 's1', 'src');
+    expect(listDirs()).toHaveLength(3);
+    // 書き換える頼みは、重なってもそれぞれ送る
+    void api.invoke(IpcChannel.SessionsRename, 's1', '名前');
+    void api.invoke(IpcChannel.SessionsRename, 's1', '名前');
+    expect(t.socket().sent.filter((m) => (m as { channel?: string }).channel === IpcChannel.SessionsRename)).toHaveLength(2);
+  });
+
   it('遠隔では呼べないもの（same でないもの）は、送らずに手元で断る', async () => {
     const t = setup();
     void t.transport.start();
