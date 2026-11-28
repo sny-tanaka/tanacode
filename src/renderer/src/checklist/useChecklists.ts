@@ -19,7 +19,8 @@ export function useChecklists(selectedId: string | null, listed: ReadonlySet<str
   const [unread, setUnread] = useState<ChecklistUnread>({});
   const set = useCallback(
     (sessionId: string, lists: Checklist[]) => {
-      update(sessionId, () => lists);
+      // 中身が同じなら入れ替えない（読み直し・つなぎ直しで、App を描き直さない）
+      update(sessionId, (prev) => (prev === undefined ? lists : keepIfSame(prev, lists)));
       const count = unreadCount(lists);
       setUnread((prev) => {
         if ((prev[sessionId] ?? 0) === count) return prev;

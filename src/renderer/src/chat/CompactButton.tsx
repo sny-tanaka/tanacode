@@ -3,6 +3,8 @@ import { t } from '@shared/i18n';
 import { IDLE_COMPACT_STATUS, type CompactFailure, type CompactPhase, type CompactStatus, type CompactUnavailable } from '@shared/optimized-compact';
 import { CloseIcon, IconButton, OptimizedCompressIcon } from '../icons';
 import { Toggle } from '../layout/Toggle';
+import { onRemoteResync } from '../remote/mode';
+import { keepIfSame } from '../sameJson';
 
 const PHASE_TEXT = {
   finalizing: 'chat.pane.compactPhase.finalizing',
@@ -43,9 +45,17 @@ export function useCompactStatus(sessionId: string | null): CompactStatus {
     const off = window.tanacode.compact.onChanged((payload) => {
       if (payload.sessionId === sessionId) setStatus(payload.status);
     });
+    // スマホの画面で、つなぎ直したとき（切れていた間の変化は届いていない）。変わっていなければ入れ替えない
+    const offResync = onRemoteResync(
+      () =>
+        void window.tanacode.compact.get(sessionId).then((value) => {
+          if (alive) setStatus((prev) => keepIfSame(prev, value ?? IDLE_COMPACT_STATUS));
+        }),
+    );
     return () => {
       alive = false;
       off();
+      offResync();
     };
   }, [sessionId]);
   return status;

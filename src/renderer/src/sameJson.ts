@@ -10,3 +10,18 @@ export function sameJson(a: unknown, b: unknown): boolean {
 export function keepIfSame<T>(prev: T, next: T): T {
   return sameJson(prev, next) ? prev : next;
 }
+
+// id を持つものの一覧。届くたびに全部が新しいオブジェクトになるので、中身が変わっていないものは前のオブジェクトを使い回し、
+// 並びも中身も変わっていなければ前の配列をそのまま返す（変わっていない行・それを使う memo した部品を描き直さない）
+export function stableList<T extends { id: string }>(prev: readonly T[] | null | undefined, next: T[]): T[] {
+  if (!prev) return next;
+  const byId = new Map(prev.map((item) => [item.id, item]));
+  let changed = prev.length !== next.length;
+  const out = next.map((item, i) => {
+    const old = byId.get(item.id);
+    const kept = old !== undefined && sameJson(old, item) ? old : item;
+    if (kept !== prev[i]) changed = true;
+    return kept;
+  });
+  return changed ? out : (prev as T[]);
+}

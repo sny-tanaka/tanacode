@@ -95,7 +95,7 @@ describe('RemoteTransport', () => {
     t.socket().onmessage?.({ data: 'not json' });
   });
 
-  it('読むだけの同じ頼みが返事を待っている間に重なったら、送らずに同じ返事を返す。返ったあと・引数が違う・書き換える頼みは、それぞれ送る', async () => {
+  it('読むだけの同じ頼みが返事を待っている間に重なったら、すぐには送らず、返ったあとに 1 回だけ送り直してその返事を返す。返ったあと・引数が違う・書き換える頼みは、それぞれ送る', async () => {
     const t = setup();
     void t.transport.start();
     const api = t.transport.api(() => '', () => 'ja');
@@ -107,14 +107,20 @@ describe('RemoteTransport', () => {
     const other = api.invoke(IpcChannel.ListDir, 's1', 'test');
     const listDirs = () => t.socket().sent.filter((m) => (m as { channel?: string }).channel === IpcChannel.ListDir);
     expect(listDirs()).toHaveLength(2);
+    // 待っている間に頼んだ側（b）には、返ったあとに 1 回だけ送り直した返事を返す（a の返事は、b を頼む前の中身のことがある）
+    const c = api.invoke(IpcChannel.ListDir, 's1', 'src');
     t.socket().reply({ id: 1, ok: true, value: ['a.ts'] });
     t.socket().reply({ id: 2, ok: true, value: ['b.ts'] });
     await expect(a).resolves.toEqual(['a.ts']);
-    await expect(b).resolves.toEqual(['a.ts']);
     await expect(other).resolves.toEqual(['b.ts']);
+    await vi.waitFor(() => expect(listDirs()).toHaveLength(3));
+    t.socket().reply({ id: 3, ok: true, value: ['a.ts', 'new.ts'] });
+    await expect(b).resolves.toEqual(['a.ts', 'new.ts']);
+    await expect(c).resolves.toEqual(['a.ts', 'new.ts']);
     // 返ったあとは、また送る
+    await flush();
     void api.invoke(IpcChannel.ListDir, 's1', 'src');
-    expect(listDirs()).toHaveLength(3);
+    expect(listDirs()).toHaveLength(4);
     // 書き換える頼みは、重なってもそれぞれ送る
     void api.invoke(IpcChannel.SessionsRename, 's1', '名前');
     void api.invoke(IpcChannel.SessionsRename, 's1', '名前');

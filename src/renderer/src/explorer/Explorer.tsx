@@ -284,10 +284,10 @@ function RootTree({
     setChildren((prev) => {
       let next: Map<string, DirEntry[]> | null = null;
       for (const [dir, entries] of read) {
-        if (entries ? sameJson(prev.get(dir), entries) : !prev.has(dir)) continue;
+        // 読めなかった（切れた・断られた）フォルダは、前の中身を残す（消すと、つなぎ直しても読み直す先から外れる）
+        if (!entries || sameJson(prev.get(dir), entries)) continue;
         next ??= new Map(prev);
-        if (entries) next.set(dir, entries);
-        else next.delete(dir);
+        next.set(dir, entries);
       }
       return next ?? prev;
     });
@@ -342,10 +342,10 @@ function RootTree({
     const parts = (base ? activePath.slice(base.length + 1) : activePath).split('/').slice(0, -1);
     const ancestors = parts.map((_, i) => pathOf(parts.slice(0, i + 1).join('/')));
     setExpanded((prev) => (ancestors.every((dir) => prev.has(dir)) ? prev : new Set([...prev, ...ancestors])));
-    ancestors.forEach((dir) => {
-      if (!childrenRef.current.has(dir)) void load(dir);
-    });
-  }, [activePath, base, pathOf, load]);
+    // まだ読んでいない親フォルダを読み、まとめて 1 回で入れる（フォルダごとに描き直さない）
+    const unread = ancestors.filter((dir) => !childrenRef.current.has(dir));
+    if (unread.length > 0) void loadAll(unread);
+  }, [activePath, base, pathOf, loadAll]);
 
   // 変更のあるファイルを含むフォルダ
   const changedDirs = useMemo(() => {

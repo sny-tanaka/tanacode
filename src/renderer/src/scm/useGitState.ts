@@ -19,7 +19,11 @@ export function useGitState(sessionId: string | null, root: string | null): { st
     const apply = (next: GitState) => {
       if (current.current === sessionId) update(next);
     };
-    void window.tanacode.git.state(sessionId).then(apply, () => apply({ isRepo: false }));
+    // 読めなかったとき: 前の状態があれば残す（スマホの画面で切れた・断られたときに「リポジトリではない」を入れて、つなぎ直したときに
+    // また入れ替える、で App とエディタの差分表示を 2 回作り直さない）。まだ無ければ、リポジトリではないとする
+    void window.tanacode.git.state(sessionId).then(apply, () => {
+      if (current.current === sessionId) setState((prev) => prev ?? { isRepo: false });
+    });
   }, [sessionId, update]);
 
   useEffect(() => {

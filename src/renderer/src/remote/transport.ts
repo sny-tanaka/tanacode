@@ -17,8 +17,15 @@ export const ACTIVE_MS = 3000;
 // つながる前にためておく頼みの数と古さの上限（長く切れていたあとに、古い操作を走らせない）
 export const QUEUE_MAX = 100;
 export const QUEUE_MS = 30 * 1000;
-// つなぎ直したときに送り直すもの（遠隔サーバーが接続ごとに覚えるもの。最後の 1 つ）
-const RESEND_ON_READY = new Set<string>([IpcChannel.SessionsFocus]);
+// つなぎ直したときに送り直すもの（main が接続ごとに覚えるもの。チャンネルごとに最後の 1 つ）: 開いているセッション・画面が前に出ているか
+// （送り直さないと、裏にいる間につなぎ直したとき見ている扱いになり、通知が届かない）・開いているファイルの見張り・ウォークスルーを見ているか
+const RESEND_ON_READY = new Set<string>([
+  IpcChannel.SessionsFocus,
+  IpcChannel.RemoteVisible,
+  IpcChannel.WatchOpenFiles,
+  IpcChannel.WalkthroughShown,
+  IpcChannel.WalkthroughViewing,
+]);
 // 読むだけの頼み。同じ引数の頼みの返事を待っている間に、もう一度頼まれたら、送らずに同じ返事を返す（ファイルの変化の知らせが続くと、
 // エクスプローラー・git の状態・開いているファイルが同じものを何度も読む。並行して動くセッションが多いと、頼みが増え続けるため）。
 // 書き換える頼みは、まとめない（それぞれ送る）
@@ -78,8 +85,8 @@ export class RemoteTransport {
   private readonly held = new Map<string, unknown>();
   private readonly queue: { id: number | null; text: string; at: number }[] = [];
   private readonly resend = new Map<string, unknown[]>();
-  // 返事を待っている読むだけの頼み（チャンネルと引数 → 返事）
-  private readonly inFlight = new Map<string, Promise<unknown>>();
+  // 返事を待っている読むだけの頼み（チャンネルと引数 → 送った頼みの返事と、待っている間に頼まれた分の、返ったあとに送り直す頼みの返事）
+  private readonly inFlight = new Map<string, { current: Promise<unknown>; next: Promise<unknown> | null }>();
   private everReady = false;
   private readyWaiters: ((ready: RemoteReady) => void)[] = [];
   private readonly fetchImpl: typeof fetch;
@@ -140,15 +147,38 @@ export class RemoteTransport {
   private call(kind: 'invoke' | 'send', channel: string, args: unknown[]): Promise<unknown> {
     // 遠隔では呼べないもの（Mac だけのもの・まだ置き換えていないもの）は、送らずに断る
     if (REMOTE_CHANNELS[channel as keyof typeof REMOTE_CHANNELS]?.use !== 'same') return Promise.reject(new Error(`${channel} is not available on remote`));
-    if (kind === 'invoke' && COALESCE.has(channel)) {
-      const key = `${channel}\0${JSON.stringify(args)}`;
-      const waiting = this.inFlight.get(key);
-      if (waiting) return waiting;
-      const result = this.send(kind, channel, args).finally(() => this.inFlight.delete(key));
-      this.inFlight.set(key, result);
-      return result;
-    }
+    if (kind === 'invoke' && COALESCE.has(channel)) return this.coalesce(channel, args);
     return this.send(kind, channel, args);
+  }
+
+  // 読むだけの頼みをまとめる。返事を待っている間に同じ頼みが来たら、すぐには送らず、返ったあとに 1 回だけ送り直し、
+  // 待っている間に頼んだ側には、その送り直した返事を返す（先に送った頼みの返事は、頼まれたときより前の中身のことがあるため）。
+  // 送り直しを待っている間にさらに頼まれたら、同じ送り直しにまとめる
+  private coalesce(channel: string, args: unknown[]): Promise<unknown> {
+    const key = `${channel}\0${JSON.stringify(args)}`;
+    const entry = this.inFlight.get(key);
+    if (entry) {
+      entry.next ??= entry.current.then(
+        () => this.send('invoke', channel, args),
+        () => this.send('invoke', channel, args),
+      );
+      return entry.next;
+    }
+    const created = { current: this.send('invoke', channel, args), next: null as Promise<unknown> | null };
+    this.inFlight.set(key, created);
+    const settled = (done: Promise<unknown>) =>
+      void done.then(
+        () => advance(),
+        () => advance(),
+      );
+    const advance = () => {
+      if (!created.next) return void this.inFlight.delete(key);
+      created.current = created.next;
+      created.next = null;
+      settled(created.current);
+    };
+    settled(created.current);
+    return created.current;
   }
 
   private send(kind: 'invoke' | 'send', channel: string, args: unknown[]): Promise<unknown> {
