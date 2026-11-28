@@ -5,7 +5,7 @@ import { chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, powerMonitor, powerSaveBlocker, screen, session, shell, safeStorage, utilityProcess, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItem, type MenuItemConstructorOptions, type WebContents } from 'electron';
+import { app, BrowserWindow, crashReporter, dialog, ipcMain, Menu, net, Notification, powerMonitor, powerSaveBlocker, screen, session, shell, safeStorage, utilityProcess, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItem, type MenuItemConstructorOptions, type WebContents } from 'electron';
 import { IpcChannel, LANGUAGE_ARG, type IpcEvent, type IpcInvoke, type IpcSend, type ArchiveOptions, type BrowserMirrorOptions, type DiscoveredSession, type GitAction, type NewSessionOptions, type SearchOptions, type SessionOptions, type SubmitOptions } from '@shared/ipc';
 import { PARENT_INSTRUCTIONS_FILE } from '@shared/project-instructions';
 import { matchShortcut, REPEATING, SHORTCUTS, type Shortcut } from '@shared/shortcuts';
@@ -88,6 +88,12 @@ const background = process.env.TANACODE_BACKGROUND === '1';
 // それも避けるため、E2E と npm run dev・npm start は、Info.plist に LSUIElement を足した Electron の写しで起動する（scripts/background-electron.ts）。
 // そのときは、はじめから Dock に出ない種類で動き、これは何もしない。写しを使わない起動（パッケージしたアプリなど）のために残す
 if (background) app.dock?.hide();
+// E2E では、落ちたときのクラッシュの記録（Crashpad の .dmp）を userData/Crashpad に残す（TANACODE_CRASH_DUMPS=1。どこにも送らない）。
+// CI でアプリが SIGSEGV で落ちても、ふだんは crashReporter を起動していないので記録が無く、どこで落ちたかを読めなかった
+if (process.env.TANACODE_CRASH_DUMPS === '1') {
+  app.setPath('crashDumps', join(app.getPath('userData'), 'Crashpad'));
+  crashReporter.start({ uploadToServer: false });
+}
 // アプリ全体の設定（通知・新しいバージョンの確認）。既定のプロファイルの設定も同じファイルに入っている
 let settings: AppSettings;
 let sharedPrefs: SharedPrefStore;

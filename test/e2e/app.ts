@@ -155,6 +155,8 @@ export class E2EApp {
       DISABLE_AUTOUPDATER: '1',
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
       ...(BACKGROUND ? { TANACODE_BACKGROUND: '1' } : {}),
+      // 落ちたときのクラッシュの記録を userData/Crashpad に残させる（失敗したテストの記録に写す）
+      TANACODE_CRASH_DUMPS: '1',
       ...(this.options.ownTmp ? { TMPDIR: `${join(this.root, 'tmp')}/` } : {}),
       ...this.options.env,
       // メインプロセス・pty ホスト・MCP の中継（どれも Node）は、終わるときにカバレッジをここに書く
@@ -382,6 +384,8 @@ export class E2EApp {
     // close() は使い捨てのフォルダごと消すので、ここで写しておく
     copyMatching(this.userData, (path) => path.split(sep).includes('stream-logs') && path.endsWith('.log'), `${base}.stream`);
     copyMatching(join(this.home, '.claude', 'projects'), (path) => path.endsWith('.jsonl'), `${base}.transcript`);
+    // アプリが落ちたときのクラッシュの記録（CI の添付で読めるように）
+    copyMatching(this.userData, (path) => path.endsWith('.dmp'), `${base}.crash`);
   }
 
   // --- 画面の操作 ---
