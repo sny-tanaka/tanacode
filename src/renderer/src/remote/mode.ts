@@ -37,6 +37,23 @@ export function takeDrafts(): Record<string, Draft> {
   }
 }
 
+// つなぎ直したときに、画面を読み込み直してよいか。前に読み込み直してから RELOAD_GAP_MS たっていなければ、読み込み直さない
+// （読み込み直した直後にまた切れると、読み込み直しを繰り返して画面が読めなくなる。切れる原因が何でも、繰り返さないように）。
+// 読み込み直すと決めたら、その時刻を控える（読み込み直しても残る sessionStorage）
+const RELOADED_KEY = 'tanacode.remote.reloadedAt';
+export const RELOAD_GAP_MS = 15 * 1000;
+
+export function shouldReloadAfterReconnect(now = Date.now()): boolean {
+  try {
+    const last = Number(sessionStorage.getItem(RELOADED_KEY));
+    if (Number.isFinite(last) && last > 0 && now - last < RELOAD_GAP_MS) return false;
+    sessionStorage.setItem(RELOADED_KEY, String(now));
+  } catch {
+    // 控えられなくても、読み込み直す
+  }
+  return true;
+}
+
 // スマホで見ているセッション。画面を読み込み直したとき（つなぎ直したとき・iOS が裏に回した画面を閉じて開き直したとき）に、
 // 一覧の先頭ではなく、見ていたセッションに戻すために、手元に控える（localStorage。画面を閉じても残す）
 const SELECTED_KEY = 'tanacode.remote.selected';

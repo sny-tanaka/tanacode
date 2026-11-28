@@ -7,7 +7,7 @@ import { setLanguage } from '@shared/i18n';
 import { App } from '../App';
 import { syncSharedPrefs } from '../sharedPrefs';
 import { guardLinks } from './links';
-import { BEFORE_RELOAD, setRemoteConnected, setRemoteMode, setRemoteProfile } from './mode';
+import { BEFORE_RELOAD, setRemoteConnected, setRemoteMode, setRemoteProfile, shouldReloadAfterReconnect } from './mode';
 import { RemoteTransport } from './transport';
 import { downloadFile } from './download';
 import '../global.css';
@@ -25,8 +25,10 @@ const transport = new RemoteTransport({
   onConnection: setRemoteConnected,
   // 切れていた間の知らせ（セッションの一覧・質問・許可の確認など）は届いていないので、画面を読み込み直す（assets はキャッシュ済みで軽い）。
   // 返事を待っている頼みが返ってから、打ちかけの文を控えて読み込み直す
+  // ただし、前に読み込み直してから間もないときは、読み込み直さずに続ける（読み込み直しを繰り返さない。mode.ts の shouldReloadAfterReconnect）
   onReconnected: () =>
     void transport.idle().then(() => {
+      if (!shouldReloadAfterReconnect()) return;
       window.dispatchEvent(new Event(BEFORE_RELOAD));
       location.reload();
     }),
