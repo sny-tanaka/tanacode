@@ -298,4 +298,102 @@ describe('RemoteTransport', () => {
     broken.transport.stop();
     await flush();
   });
+
+  it('裏に回ったら、返事を待っている頼みが済んでから閉じ、つなぎ直さない。前に出たら、すぐにつなぎ直して読み直させる', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const t = setup();
+    void t.transport.start();
+    t.transport.useProfile('p1');
+    const api = t.transport.api(() => '', () => 'ja');
+    await vi.waitFor(() => expect(t.socket().sent).toHaveLength(1));
+    t.socket().reply({ type: 'ready', profileIds: ['p1'], language: 'ja' });
+    const waiting = api.invoke(IpcChannel.SessionsList);
+    const first = t.socket();
+    const close = vi.spyOn(first, 'close');
+    t.transport.suspend();
+    await vi.advanceTimersByTimeAsync(300);
+    // 返事を待っている間は閉じない
+    expect(close).not.toHaveBeenCalled();
+    first.reply({ id: 1, ok: true, value: [] });
+    await expect(waiting).resolves.toEqual([]);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(close).toHaveBeenCalledTimes(1);
+    // 裏にいる間は、つなぎ直さない
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(FakeSocket.all).toHaveLength(1);
+    t.transport.resume();
+    await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
+    await vi.waitFor(() => expect(t.socket().sent).toHaveLength(1));
+    t.socket().reply({ type: 'ready', profileIds: ['p1'], language: 'ja' });
+    expect(t.reconnected).toHaveBeenCalledTimes(1);
+    t.transport.stop();
+  });
+
+  it('閉じる前に前に出たら、つなぎ直さずに読み直させる（裏にいる間は Mac が知らせを送らないため）', async () => {
+    const t = setup();
+    void t.transport.start();
+    await vi.waitFor(() => expect(t.socket().sent).toHaveLength(1));
+    t.socket().reply({ type: 'ready', profileIds: ['p1'], language: 'ja' });
+    const api = t.transport.api(() => '', () => 'ja');
+    const waiting = api.invoke(IpcChannel.SessionsList);
+    t.transport.suspend();
+    t.transport.resume();
+    expect(t.reconnected).toHaveBeenCalledTimes(1);
+    t.socket().reply({ id: 1, ok: true, value: [] });
+    await waiting;
+    await flush();
+    expect(FakeSocket.all).toHaveLength(1);
+    t.transport.stop();
+  });
+
+  it('セッションの一覧の差分を当てて、一覧として渡す。一覧を頼むときは持っている印を添え、当てられなければ全部を頼み直す', async () => {
+    const t = setup();
+    void t.transport.start();
+    t.transport.useProfile('p1');
+    const api = t.transport.api(() => '', () => 'ja');
+    const lists: unknown[] = [];
+    api.subscribe(IpcChannel.SessionsChanged, (list) => lists.push(list));
+    await vi.waitFor(() => expect(t.socket().sent).toHaveLength(1));
+    t.socket().reply({ type: 'ready', profileIds: ['p1'], language: 'ja' });
+    const a = { id: 'a', updatedAt: 2 };
+    const b = { id: 'b', updatedAt: 1 };
+    const listed = api.invoke(IpcChannel.SessionsList);
+    expect(t.socket().sent.at(-1)).not.toHaveProperty('listBase');
+    t.socket().reply({ id: 1, ok: true, value: { $sessionsDiff: { base: '', version: 'v1', upsert: [a, b], remove: [] } } });
+    await expect(listed).resolves.toEqual([a, b]);
+    const b2 = { id: 'b', updatedAt: 3 };
+    t.socket().reply({ event: IpcChannel.SessionsChanged, profileId: 'p1', payload: { $sessionsDiff: { base: 'v1', version: 'v2', upsert: [b2], remove: [] } } });
+    expect(lists).toEqual([[b2, a]]);
+    // 次に頼むときは、持っている一覧の印を添える
+    const again = api.invoke(IpcChannel.SessionsList);
+    expect(t.socket().sent.at(-1)).toMatchObject({ channel: IpcChannel.SessionsList, listBase: 'v2' });
+    t.socket().reply({ id: 2, ok: true, value: { $sessionsDiff: { base: 'v2', version: 'v3', upsert: [], remove: ['a'] } } });
+    await expect(again).resolves.toEqual([b2]);
+    // 持っていない印の差分は当てず、印を添えずに全部を頼み直して、届いた一覧として渡す
+    t.socket().reply({ event: IpcChannel.SessionsChanged, profileId: 'p1', payload: { $sessionsDiff: { base: 'v9', version: 'v10', upsert: [], remove: [] } } });
+    const refetch = t.socket().sent.at(-1) as { id: number };
+    expect(refetch).toMatchObject({ channel: IpcChannel.SessionsList });
+    expect(refetch).not.toHaveProperty('listBase');
+    t.socket().reply({ id: refetch.id, ok: true, value: { $sessionsDiff: { base: '', version: 'v11', upsert: [a], remove: [] } } });
+    await flush();
+    expect(lists).toEqual([[b2, a], [a]]);
+    t.transport.stop();
+  });
+
+  it('書いている途中の文の差分を、前に受けたものに当てて渡す。食い違えば途中の文を渡さない。つなぎ直したら前に受けたものを捨てる', async () => {
+    const t = setup();
+    void t.transport.start();
+    t.transport.useProfile('p1');
+    const api = t.transport.api(() => '', () => 'ja');
+    const partials: unknown[] = [];
+    api.subscribe(IpcChannel.ChatEvents, (batch) => partials.push((batch as { partial?: unknown }).partial));
+    await vi.waitFor(() => expect(t.socket().sent).toHaveLength(1));
+    t.socket().reply({ type: 'ready', profileIds: ['p1'], language: 'ja' });
+    const chat = (partial: unknown) => ({ event: IpcChannel.ChatEvents, profileId: 'p1', payload: { sessionId: 'c', fromSeq: 0, events: [], live: true, partial } });
+    t.socket().reply(chat([{ id: 'p', kind: 'text', text: 'パンは' }]));
+    t.socket().reply(chat([{ id: 'p', kind: 'text', from: 3, add: '小麦' }]));
+    t.socket().reply(chat([{ id: 'p', kind: 'text', from: 9, add: 'x' }]));
+    expect(partials).toEqual([[{ id: 'p', kind: 'text', text: 'パンは' }], [{ id: 'p', kind: 'text', text: 'パンは小麦' }], undefined]);
+    t.transport.stop();
+  });
 });

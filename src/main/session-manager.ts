@@ -40,6 +40,7 @@ import type {
   RewindPreview,
   SessionOptions,
   SessionSnapshot,
+  SnapshotSince,
   SessionAttention,
   SessionSummary,
   SlashCommand,
@@ -156,6 +157,8 @@ const FIRST_PROMPT_TITLE_PRIORITY = 1;
 const TURN_END_WAIT_MS = 3000;
 // 会話ログに出た送った発言の uuid を覚えておく数（応答の前に終わったターンの終わりを、発言が出てから出すため）
 const MAX_ARRIVED_PROMPTS = 50;
+// 配信の控え（Runtime.log）に残すイベントの数。スマホの画面が、離れていた間の続きを読めるだけの長さ（超えたら、全部を読み直す）
+const CHAT_LOG_MAX = 2000;
 // 送った発言が Claude Code に受け付けられた知らせ（command_lifecycle）も会話ログの行も来ないまま、送信中として扱う上限
 const SENDING_TIMEOUT_MS = 30_000;
 // 再起動の途中に送った発言が、起動し直した claude（止められなかったときは、止めようとした claude）が受け付けるようになるのを待つ上限
@@ -201,6 +204,12 @@ type Runtime = {
   seq: number;
   // 直近の起動（process-start）以降のイベント
   events: ChatEvent[];
+  // 配信したイベントの、直近の CHAT_LOG_MAX 個（配信した順のまま。巻き戻しの replace も、配信したものをそのまま持つ）。
+  // logStart はその先頭の通し番号。スマホの画面が、持っている通し番号の続きだけを読めるようにする（snapshot の since）
+  log: ChatEvent[];
+  logStart: number;
+  // この控え（Runtime）を作るたびに変わる印。作り直すと通し番号が 0 から数え直されるので、前の控えの通し番号の続きは渡さない
+  epoch: string;
   unread: boolean;
   workflows: WorkflowTracker;
   subagents: SubagentTracker;
@@ -1108,10 +1117,16 @@ export class SessionManager {
     return rt ? [...rt.events] : this.history(id);
   }
 
-  snapshot(id: string): SessionSnapshot {
+  // 今のチャット。since（画面が持っている通し番号の続きと、その控えの印）を渡すと、配信の控え（log）に続きが残っていれば、
+  // 続きのイベントだけを返す（delta。画面はライブの配信と同じに当てる）。残っていなければ、全部を返す
+  // （スマホの画面が、開くたび・つなぎ直すたびに会話の全部を読み直さないように）
+  snapshot(id: string, since?: SnapshotSince): SessionSnapshot {
     const rt = this.runtimes.get(id);
     if (!rt) return { sessionId: id, fromSeq: 0, events: [] };
-    return { sessionId: id, fromSeq: rt.seq - rt.events.length, events: rt.events, partial: rt.partial.view() };
+    if (since && since.epoch === rt.epoch && since.seq >= rt.logStart && since.seq <= rt.seq) {
+      return { sessionId: id, epoch: rt.epoch, fromSeq: since.seq, events: rt.log.slice(since.seq - rt.logStart), partial: rt.partial.view(), delta: true };
+    }
+    return { sessionId: id, epoch: rt.epoch, fromSeq: rt.seq - rt.events.length, events: rt.events, partial: rt.partial.view() };
   }
 
   subagents(id: string): SubagentRun[] {
@@ -1950,7 +1965,9 @@ export class SessionManager {
     rt.events = events;
     const fromSeq = rt.seq;
     rt.seq += 1;
-    this.listeners.onChat({ sessionId: id, fromSeq, events: [{ type: 'replace', events: [...events] }], live });
+    const sent: ChatEvent[] = [{ type: 'replace', events: [...events] }];
+    record(rt, fromSeq, sent);
+    this.listeners.onChat({ sessionId: id, fromSeq, events: sent, live });
   }
 
   addedFoldersOf(id: string): string[] {
@@ -2613,6 +2630,9 @@ export class SessionManager {
         process: null,
         seq: 0,
         events: [],
+        log: [],
+        logStart: 0,
+        epoch: randomUUID(),
         unread: false,
         workflows,
         subagents,
@@ -4202,6 +4222,7 @@ export class SessionManager {
     const fromSeq = rt.seq;
     rt.seq += events.length;
     rt.events.push(...events);
+    record(rt, fromSeq, events);
     const partial = this.takePartial(rt);
     this.listeners.onChat({ sessionId: id, fromSeq, events, live, ...(partial ? { partial } : {}) });
     this.changed(id);
@@ -4242,6 +4263,20 @@ export class SessionManager {
 function withVersion(event: UnknownEvent, rt: Runtime): UnknownEvent {
   const version = rt.statusLine?.version;
   return event.version || !version ? event : { ...event, version };
+}
+
+// 配信の控え（Runtime.log）に、配信したイベントを足す。通し番号が続いていなければ、そこから控え直す。CHAT_LOG_MAX を超えたら古いものから捨てる
+function record(rt: Runtime, fromSeq: number, events: ChatEvent[]): void {
+  if (rt.logStart + rt.log.length !== fromSeq) {
+    rt.log = [];
+    rt.logStart = fromSeq;
+  }
+  rt.log.push(...events);
+  const over = rt.log.length - CHAT_LOG_MAX;
+  if (over > 0) {
+    rt.log.splice(0, over);
+    rt.logStart += over;
+  }
 }
 
 // events のうち、最後の type のイベント

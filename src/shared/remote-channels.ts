@@ -57,7 +57,7 @@ const TABLE: { readonly [C in RemoteChannel]: SpecOf<C> } = {
   [IpcChannel.SessionsOpen]: same(['string']),
   [IpcChannel.SessionsArchive]: same(['string', 'object?']),
   [IpcChannel.SessionsUnarchive]: same(['string']),
-  [IpcChannel.SessionsSnapshot]: same(['string']),
+  [IpcChannel.SessionsSnapshot]: same(['string', 'object?']),
   [IpcChannel.SessionsSubmit]: same(['string', 'string', 'strings', 'strings?', 'object?']),
   [IpcChannel.SessionsConfigure]: same(['string', 'object']),
   [IpcChannel.SessionsModels]: same(['string']),

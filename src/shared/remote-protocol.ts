@@ -69,7 +69,8 @@ export type ServerMessage =
   | { type: 'session-expired'; sessionId: string }
   // active: 人が押した・打ったことで送った頼み（スマホの画面が付ける）。これだけで、使わない時間を数え直す
   //（画面を開いただけで送る読み取りでは延ばさない。置いたままのスマホが切れるように）
-  | { type: 'call'; id: number; clientId: string; profileId: string; kind: 'invoke' | 'send'; channel: string; args: unknown[]; active: boolean }
+  // listBase: セッションの一覧を頼むときに、スマホが持っている一覧の印（remote-diff.ts。同じ印の一覧を main が覚えていれば、差分で返す）
+  | { type: 'call'; id: number; clientId: string; profileId: string; kind: 'invoke' | 'send'; channel: string; args: unknown[]; active: boolean; listBase?: string }
   | { type: 'subscribe'; clientId: string; channels: string[] }
   // その登録のパスキーで、ログインに続けて失敗した（待たせ始めた）。main は Mac に知らせる
   | { type: 'login-failures'; registrationId: string }
@@ -111,7 +112,17 @@ export function parseServerMessage(value: unknown): ServerMessage | null {
       return isId(value.sessionId) ? { type: 'session-expired', sessionId: value.sessionId } : null;
     case 'call':
       return isSeq(value.id) && isId(value.clientId) && isId(value.profileId) && (value.kind === 'invoke' || value.kind === 'send') && isId(value.channel) && Array.isArray(value.args) && !nestedTooDeep(value.args, REMOTE_MAX_DEPTH + 1)
-        ? { type: 'call', id: value.id, clientId: value.clientId, profileId: value.profileId, kind: value.kind, channel: value.channel, args: value.args, active: value.active === true }
+        ? {
+            type: 'call',
+            id: value.id,
+            clientId: value.clientId,
+            profileId: value.profileId,
+            kind: value.kind,
+            channel: value.channel,
+            args: value.args,
+            active: value.active === true,
+            ...(isId(value.listBase) ? { listBase: value.listBase } : {}),
+          }
         : null;
     case 'subscribe':
       return isId(value.clientId) && Array.isArray(value.channels) && value.channels.length <= MAX_CHANNELS && value.channels.every(isId)

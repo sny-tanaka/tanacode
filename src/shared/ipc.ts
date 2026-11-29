@@ -20,7 +20,7 @@ import type { AppUpdate } from './app-update';
 import type { WorkflowRun } from './workflow';
 import type { TranslateResult } from './translate';
 import type { ScheduledMessage } from './scheduled';
-import type { Checklist, ChecklistCopyRequest, ChecklistOp, ChecklistUnread, SessionChecklists } from './checklist';
+import type { Checklist, ChecklistCopyRequest, ChecklistOp, ChecklistsChanged, ChecklistUnread, SessionChecklists } from './checklist';
 import type { CompactStatus } from './optimized-compact';
 import type { SessionWalkthrough, WalkthroughShown } from './walkthrough';
 import type { WalkthroughCommentDraft } from './walkthrough-comment';
@@ -614,7 +614,11 @@ export type SessionElicitation = { sessionId: string; elicitation: PendingElicit
 // live: 今まさに起きたこと。false は再開時に読み込んだ過去の会話
 // partial: 書いている途中の応答の今の全部（変わったときだけ。events が空のこともある。通し番号には数えない）
 export type ChatBatch = { sessionId: string; fromSeq: number; events: ChatEvent[]; live: boolean; partial?: PartialBlock[] };
-export type SessionSnapshot = { sessionId: string; fromSeq: number; events: ChatEvent[]; partial?: PartialBlock[] };
+// epoch: main のセッションの控えの印（作り直すと変わる）。delta: fromSeq から続きのイベントだけ（since を渡し、続きが残っていたとき）。
+// 無ければ、今のチャットの全部
+export type SessionSnapshot = { sessionId: string; epoch?: string; fromSeq: number; events: ChatEvent[]; partial?: PartialBlock[]; delta?: true };
+// 画面が持っているチャットの、次の通し番号と、その控えの印（SessionSnapshot.epoch）
+export type SnapshotSince = { seq: number; epoch: string };
 export type PtyData = { sessionId: string; data: string };
 // ターミナルモードの TUI の pty の大きさが変わった（Mac の画面が変えた。スマホの画面は、Mac の大きさのまま描くので、これに合わせる）
 export type PtyResized = { sessionId: string; cols: number; rows: number };
@@ -703,7 +707,8 @@ export type TanacodeApi = {
     unarchive(id: string): Promise<void>;
     // 表示中のセッション。通知の要否と未読の解除に使う
     focus(id: string | null): void;
-    snapshot(id: string): Promise<SessionSnapshot>;
+    // since: 持っているものの続きだけでよいとき（SessionSnapshot の delta）
+    snapshot(id: string, since?: SnapshotSince): Promise<SessionSnapshot>;
     // 発言を送る（stream-json の user の行）。画像（attachments はパス）は image のブロックに入れる。
     // 同じセッションへの送信（親セッションからの指示を含む）は、送った順に届ける
     // pastes: 入力欄に貼り付けた長い文（札）。pasted_content で渡す（Claude Code が、打った文のあとに <pasted_content> の囲みに入れて足す）
@@ -1111,7 +1116,7 @@ export type TanacodeApi = {
     // 書き換える。できなければ理由を添えて失敗する
     apply(sessionId: string, op: ChecklistOp): Promise<void>;
     copy(request: ChecklistCopyRequest): Promise<void>;
-    onChanged(listener: (payload: SessionChecklists) => void): () => void;
+    onChanged(listener: (payload: ChecklistsChanged) => void): () => void;
     // セッションごとの、見ていない Claude の返信の数（0 のセッションは入れない）
     unread(): Promise<ChecklistUnread>;
   };

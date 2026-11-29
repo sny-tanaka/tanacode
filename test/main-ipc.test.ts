@@ -154,7 +154,10 @@ describe('そのまま渡す受け口', () => {
     [IpcChannel.SessionsOpen, ['s1'], call('manager.open', 's1')],
     [IpcChannel.SessionsWorktreeLeftovers, ['s1'], call('manager.worktreeLeftovers', 's1')],
     [IpcChannel.SessionsUnarchive, ['s1'], call('manager.unarchive', 's1')],
-    [IpcChannel.SessionsSnapshot, ['s1'], call('manager.snapshot', 's1')],
+    [IpcChannel.SessionsSnapshot, ['s1'], call('manager.snapshot', 's1', undefined)],
+    // 続きだけの頼み（since）は、形を確かめてから渡す。形の違うものは渡さない（全部を返す）
+    [IpcChannel.SessionsSnapshot, ['s1', { seq: 3, epoch: 'e1' }], call('manager.snapshot', 's1', { seq: 3, epoch: 'e1' })],
+    [IpcChannel.SessionsSnapshot, ['s1', { seq: 'x', epoch: 'e1' }], call('manager.snapshot', 's1', undefined)],
     [IpcChannel.SessionsRename, ['s1', '新しい名前'], call('manager.rename', 's1', '新しい名前')],
     [IpcChannel.SessionsHistory, ['s1'], call('manager.history', 's1')],
     [IpcChannel.SessionsExportSource, ['s1'], call('manager.exportSource', 's1')],

@@ -652,7 +652,7 @@ export class RemoteServerCore {
     return client;
   }
 
-  // 接続からの伝文。{ id, kind, profileId, channel, args, active? } の頼みと、{ type: 'subscribe', channels } だけを受ける
+  // 接続からの伝文。{ id, kind, profileId, channel, args, active?, listBase? } の頼みと、{ type: 'subscribe', channels } だけを受ける
   private clientMessage(client: Client, message: unknown): void {
     const refuse = (code: number) => this.refuse(client.socket, code, client);
     // 頼みも subscribe も、頻度の上限に数える
@@ -685,7 +685,9 @@ export class RemoteServerCore {
     if (nestedTooDeep(m.args, REMOTE_MAX_DEPTH + 1)) return refuse(4003);
     // Uint8Array（{ "$bytes": "<base64>" }）は、main が引数の形（bytes）の位置でだけ戻す
     try {
-      this.post({ type: 'call', id: m.id, clientId: client.id, profileId: m.profileId, kind: m.kind, channel: m.channel, args: m.args, active });
+      // スマホが持っている一覧の印（セッションの一覧を頼むときだけ。長すぎるものは渡さない）
+      const listBase = typeof m.listBase === 'string' && m.listBase.length > 0 && m.listBase.length <= 64 ? { listBase: m.listBase } : {};
+      this.post({ type: 'call', id: m.id, clientId: client.id, profileId: m.profileId, kind: m.kind, channel: m.channel, args: m.args, active, ...listBase });
     } catch {
       // 渡せなかった頼みは、その接続だけを切る（ほかの接続と待ち受けは続ける）
       return refuse(4003);

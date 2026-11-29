@@ -106,6 +106,9 @@ export type Checklist = {
 
 // セッションのチェックリスト（画面に送るもの）
 export type SessionChecklists = { sessionId: string; lists: Checklist[] };
+// チェックリストが変わった知らせ。遠隔の接続（スマホ）には、開いていないセッションの分は、中身の代わりに未読の数だけを送る
+// （中身は 1 つのセッションで数十 KB になり、Claude が書き換えるたびに届くため。画面が中身を使うのは選んでいるセッションだけ）
+export type ChecklistsChanged = SessionChecklists | { sessionId: string; unread: number };
 
 // セッションごとの、見ていない Claude の返信の数（セッション一覧とアクティビティバーの印）
 export type ChecklistUnread = Record<string, number>;
