@@ -112,6 +112,8 @@ const TABLE: { readonly [C in RemoteChannel]: SpecOf<C> } = {
   [IpcChannel.PrefsSync]: replace(['object'], 'アプリ全体で 1 つの表示の設定（カラムの幅など）。スマホの値が Mac の全画面に配られる（スマホの画面の値を分けるまで）'),
   [IpcChannel.NotificationsGet]: same([]),
   [IpcChannel.NotificationsSet]: same(['boolean']),
+  [IpcChannel.NotificationsPlainGet]: same([]),
+  [IpcChannel.NotificationsPlainSet]: same(['boolean']),
   [IpcChannel.PromptsGet]: mac([], 'メニューバーから開く「Claude に送る文」のダイアログ'),
   [IpcChannel.PromptsUpdate]: mac(['object'], 'メニューバーから開く「Claude に送る文」のダイアログ'),
   [IpcChannel.McpSettingsGet]: mac([], 'メニューバーの「MCP の設定…」で開くダイアログ'),

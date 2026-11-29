@@ -122,6 +122,8 @@ export function createApi({ invoke, send, subscribe, pathForFile, language }: Ap
     notifications: {
       get: () => invoke(IpcChannel.NotificationsGet),
       set: (on) => invoke(IpcChannel.NotificationsSet, on),
+      plain: () => invoke(IpcChannel.NotificationsPlainGet),
+      setPlain: (on) => invoke(IpcChannel.NotificationsPlainSet, on),
     },
     prompts: {
       get: () => invoke(IpcChannel.PromptsGet),

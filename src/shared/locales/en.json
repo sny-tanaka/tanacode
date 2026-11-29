@@ -67,6 +67,7 @@
       "notRecentFolder": "This is not a recently used folder"
     },
     "menu": {
+      "plainNotices": "Notify When Finished Without a Report",
       "notifyUpdates": "Notify When Updates Are Available",
       "updateOnQuit": "Install Updates on Quit (Homebrew)",
       "mcpSettings": "MCP Settings…",
@@ -2728,7 +2729,10 @@
       "off": "Get notifications",
       "on": "Getting notifications (tap to stop)",
       "denied": "Notifications are not allowed",
-      "deniedTip": "Allow tanacode in Notifications in the iPhone Settings"
+      "deniedTip": "Allow tanacode in Notifications in the iPhone Settings",
+      "plainOn": "Notifying when finished without a report (tap to stop)",
+      "plainOff": "Not notifying when finished without a report (tap to notify)",
+      "plainTip": "Notifications like “Work finished” that come without a report from Claude. The same setting applies to the Mac notifications"
     },
     "logoutConfirm": "Log out on this device? You'll sign in again with Face ID next time.",
     "mirror": {

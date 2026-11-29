@@ -110,6 +110,7 @@ export class DemoBackend {
   private claudeVersion = VERIFIED_CLAUDE_CODE_VERSION;
   private appUpdate: AppUpdate | null = null;
   private notificationsOn = true;
+  private plainNoticesOn = true;
   // アプリで今見ているセッション（見ていないセッションの応答は「新しい応答」になる）
   focused: string | null = null;
 
@@ -498,6 +499,11 @@ export class DemoBackend {
         get: () => ok(this.notificationsOn),
         set: (on) => {
           this.notificationsOn = on;
+          return ok(undefined);
+        },
+        plain: () => ok(this.plainNoticesOn),
+        setPlain: (on) => {
+          this.plainNoticesOn = on;
           return ok(undefined);
         },
       },

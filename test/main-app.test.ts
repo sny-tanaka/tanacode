@@ -767,6 +767,19 @@ describe('通知', () => {
       expect(state.notifications[0]!.options.subtitle).toBe('ほか');
     });
 
+    it('「報告の無い完了も通知する」をオフにすると、報告の無い完了（作業・最適化）は知らせない。報告・利用枠・人の対応待ちは知らせる', async () => {
+      await boot({ settings: { plainNotices: false } });
+      callbacks().onTurnCompleted(session, 'work');
+      callbacks().onTurnCompleted(session, 'compact');
+      report('s1', '報告のあるターン');
+      callbacks().onTurnCompleted(session, 'work');
+      the('UsageLimitResume').noticeOf.mockImplementation((id: string) => (id === 's2' ? { resumeAt: null, resetsAt: null } : null));
+      callbacks().onTurnCompleted({ id: 's2', title: 'ほか' }, 'work');
+      const menu = { kind: 'question', title: 'どちらにしますか？', options: [] };
+      callbacks().onAttention(session, { kind: 'menu', menu });
+      expect(bodies()).toEqual(['報告のあるターン', '利用枠で止まりました', menuNotice(menu as never)]);
+    });
+
     it('SessionsControl に、予約（あとから作る）を取り出す関数を渡す', async () => {
       await boot();
       expect(optionsOf('SessionsControl').scheduled()).toBe(the('ScheduledMessages'));
@@ -1314,12 +1327,14 @@ describe('メニュー', () => {
   // 並びは id（役割・区切り）で見る。文言は en.json・ja.json のもの
   const shape = (items: MenuItem[]) => items.map((i) => i.id ?? i.role ?? i.type);
 
-  it('アプリのメニュー: 更新 ／ MCP ／ Claude の自動の動きと送る文 ／ 言語 の順に、区切って並べる', async () => {
-    await boot({ settings: { updateCheck: false, usageLimitResume: false } });
+  it('アプリのメニュー: 通知 ／ 更新 ／ MCP ／ Claude の自動の動きと送る文 ／ 言語 の順に、区切って並べる', async () => {
+    await boot({ settings: { updateCheck: false, usageLimitResume: false, plainNotices: false } });
     const [appMenu, fileMenu, ...rest] = state.menu!;
     expect(appMenu.label).toBe('tanacode');
     expect(shape(appMenu.submenu!)).toEqual([
       'about',
+      'separator',
+      'plainNotices',
       'separator',
       'notifyUpdates',
       'updateOnQuit',
@@ -1345,7 +1360,7 @@ describe('メニュー', () => {
     // MCP の入り・切り・許す先・ツールの許可は、「MCP の設定…」のダイアログで変える（メニューにチェックを置かない）
     expect(menuItem('mcpSettings').submenu).toBeUndefined();
     const checks = appMenu.submenu!.filter((i) => i.type === 'checkbox');
-    expect(Object.fromEntries(checks.map((i) => [i.id, i.checked]))).toEqual({ notifyUpdates: false, updateOnQuit: true, usageLimitResume: false });
+    expect(Object.fromEntries(checks.map((i) => [i.id, i.checked]))).toEqual({ plainNotices: false, notifyUpdates: false, updateOnQuit: true, usageLimitResume: false });
     expect(fileMenu.id).toBe('file');
     // ウインドウを閉じる「閉じる」（⌘W）は置かない。⌘W は「移動」の「タブを閉じる」にして、アプリを終えない
     expect(shape(fileMenu.submenu!)).toEqual(['newSession', 'separator', 'stopAndQuit']);
@@ -1748,6 +1763,7 @@ describe('メニュー', () => {
     };
     await boot();
     expect(labels()).toEqual([
+      '報告の無い完了も通知する',
       '新しいバージョンが出たら通知する',
       '終了するときに新しいバージョンを入れる（Homebrew）',
       'MCP の設定…',
@@ -1760,6 +1776,7 @@ describe('メニュー', () => {
     ]);
     await boot({ settings: { language: 'en' } });
     expect(labels()).toEqual([
+      'Notify When Finished Without a Report',
       'Notify When Updates Are Available',
       'Install Updates on Quit (Homebrew)',
       'MCP Settings…',
