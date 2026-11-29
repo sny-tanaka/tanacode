@@ -327,9 +327,15 @@ export const Sidebar = memo(function Sidebar({
         )}
       </div>
       <AccountPanel />
-      {isRemoteMode() && <PushToggle />}
-      {isRemoteMode() && <PlainNoticesToggle />}
-      {isRemoteMode() && <LogoutButton />}
+      {isRemoteMode() && (
+        // スマホの画面の下の 1 行: 通知を受け取る・報告の無い完了も通知する（左）と、ログアウト（右）のアイコンのボタン
+        <div className="remote-drawer-actions">
+          <PushToggle />
+          <PlainNoticesToggle />
+          <span className="spacer" />
+          <LogoutButton />
+        </div>
+      )}
     </nav>
   );
 });
