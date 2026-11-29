@@ -6051,21 +6051,23 @@ button.menu-tab:disabled {
   border-color: var(--send-border);
   color: var(--send-fg);
 }
-/* スマホの画面の通知を受け取るボタンと、報告の無い完了も通知するボタン（ログアウトの上） */
-.remote-push {
+/* スマホの画面の引き出しのいちばん下の 1 行（通知を受け取る・報告の無い完了も通知する・ログアウトのアイコンのボタン） */
+.remote-drawer-actions {
   flex: none;
-  min-height: 44px;
-  margin: 10px 10px 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px calc(6px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border-subtle);
 }
-.remote-push.on {
-  border-color: var(--send-border);
-  color: var(--send-fg);
+/* 指で押せる大きさにする（IconButton の md は 26px） */
+.remote-drawer-actions .remote-drawer-button {
+  width: 40px;
+  height: 40px;
 }
-/* スマホの画面のログアウト（セッションの一覧のいちばん下） */
-.remote-logout {
-  flex: none;
-  min-height: 44px;
-  margin: 0 10px calc(10px + env(safe-area-inset-bottom));
+/* オンのもの（通知を受け取っている・報告の無い完了も通知する）は、色だけでなく下地でも分かるようにする */
+.remote-drawer-actions .remote-drawer-button.on {
+  background: var(--send-bg);
 }
 .account-summary {
   display: flex;

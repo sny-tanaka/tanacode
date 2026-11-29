@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { t } from '@shared/i18n';
+import { IconButton, LogoutIcon } from '../icons';
 
 // スマホの画面のログアウト（セッションの一覧の下。Issue #464）。遠隔サーバーがセッションを消し、Cookie とキャッシュを消させる。
 // スマホに残す鍵（束縛の鍵）は消さないので、次は Face ID でログインし直すだけ（登録し直さなくてよい）。
@@ -28,9 +29,5 @@ export function LogoutButton({ done = () => location.replace('/') }: { done?: ()
     await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
     done();
   };
-  return (
-    <button type="button" className="ghost-button remote-logout" disabled={busy} onClick={() => void logout()}>
-      {t('mobile.logout')}
-    </button>
-  );
+  return <IconButton icon={LogoutIcon} className="remote-drawer-button" label={t('mobile.logout')} busy={busy} onClick={() => void logout()} />;
 }

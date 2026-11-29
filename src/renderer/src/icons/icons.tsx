@@ -607,6 +607,15 @@ export const BellIcon: IconComponent = (p) => (
   </Svg>
 );
 
+// ログアウト: 開いた枠から右へ出る矢印
+export const LogoutIcon: IconComponent = (p) => (
+  <Svg {...p}>
+    <path d="M10 3.5H5.5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2H10" />
+    <path d="M9.5 12h11" />
+    <path d="M17.5 9l3 3-3 3" />
+  </Svg>
+);
+
 // ピン: 留めてある（チェックで消えない、決定事項のリストとカード）
 export const PinIcon: IconComponent = (p) => (
   <Svg {...p}>

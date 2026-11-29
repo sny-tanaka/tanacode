@@ -106,6 +106,7 @@ export const ICON_GROUPS: IconGroup[] = [
       item('RemoteIcon', 'Remote Control'),
       item('AwayIcon', '離席モード'),
       item('BellIcon', '通知'),
+      item('LogoutIcon', 'ログアウト（スマホの画面）'),
       item('LockIcon', 'ロック中'),
       item('UnlockIcon', 'ロックしていない'),
       item('PinIcon', '決定事項（消えない）'),

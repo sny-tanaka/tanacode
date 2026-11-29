@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { t } from '@shared/i18n';
+import { BellIcon, IconButton } from '../icons';
 
 // スマホの画面を閉じている間の通知（Web Push。Issue #464）を受け取るかのボタン（セッションの一覧の下）。
 // iPhone では、ホーム画面に置いた PWA でだけ使える（Safari のタブでは PushManager が無い）。許可を聞くのは、押したときだけ
@@ -81,16 +82,16 @@ export function PushToggle() {
     }
   };
 
+  // 引き出しの下の 1 行に並べるアイコンのボタン（名前は、今の状態と押したときに何をするか）
   return (
-    <button
-      type="button"
-      className={`ghost-button remote-push${state === 'on' ? ' on' : ''}`}
+    <IconButton
+      icon={BellIcon}
+      className="remote-drawer-button"
+      label={state === 'on' ? t('mobile.push.on') : state === 'denied' ? t('mobile.push.denied') : t('mobile.push.off')}
+      tip={state === 'denied' ? t('mobile.push.deniedTip') : undefined}
+      pressed={state === 'on'}
       disabled={state === 'busy' || state === 'denied'}
-      aria-pressed={state === 'on'}
-      title={state === 'denied' ? t('mobile.push.deniedTip') : undefined}
       onClick={() => void (state === 'on' ? turnOff() : turnOn())}
-    >
-      {state === 'on' ? t('mobile.push.on') : state === 'denied' ? t('mobile.push.denied') : t('mobile.push.off')}
-    </button>
+    />
   );
 }
