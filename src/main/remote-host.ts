@@ -6,12 +6,18 @@ import { t } from '@shared/i18n';
 import type { AuthReplies, AuthRequest, RemoteCredential } from '@shared/remote-auth';
 import type { RemoteStatus } from '@shared/remote-settings';
 import type { RemoteCaller } from './remote-dispatch';
+import type { PartialBlock } from '@shared/chat';
+import { unreadCount, type Checklist } from '@shared/checklist';
+import type { SessionSummary } from '@shared/ipc';
+import { diffSessions, encodePartial, type SessionsBase } from '@shared/remote-diff';
 
 // main の側の、遠隔サーバー（utilityProcess）の持ち手（Issue #464）。
 // - 遠隔サーバーを起動・停止し、待ち受けの様子（status）を知らせる。落ちたら起動し直さずに止める（失敗したら閉じる）
 // - 遠隔サーバーから届いた伝文は、形を確かめてから使う。呼び出し元（Caller）は、伝文の中の値ではなく、
 //   main が持つ接続の控え（接続 → セッション → 登録・許したプロファイル）から組み立てる
-// - 知らせ（IpcEvent）は、REMOTE_EVENTS で送るものだけを、そのプロファイルを許した接続に送る。subscribe のものは、頼んだ接続だけ
+// - 知らせ（IpcEvent）は、REMOTE_EVENTS で送るものだけを、そのプロファイルを許した接続に送る。subscribe のものは、頼んだ接続だけ。
+//   裏にいる画面（visible でない接続）には送らない
+// - セッションの一覧と、書いている途中の文は、その接続に前に送ったものとの差分で送る（remote-diff.ts。スマホの運び役が元に戻す）
 
 // 遠隔サーバーの子のプロセス（utilityProcess の、使う所だけ）。テストでは作り物にする
 export type ServerProcess = {
@@ -47,7 +53,8 @@ const FOCUSED_ONLY = new Set<keyof IpcEvent>([
 
 // focus: その接続（スマホの画面）が開いているセッション（チャットの知らせは、これの分だけ送る。通信量を増やさない）
 // visible: その接続の画面が前に出ているか（スマホが知らせる。はじめは出ているとする）
-type Client = { sessionId: string; subscriptions: Set<string>; focus: string | null; visible: boolean };
+// lists: その接続に送ったセッションの一覧（プロファイルごと。次は差分で送る）/ partials: その接続に送った書いている途中の文（プロファイルとセッションごと）
+type Client = { sessionId: string; subscriptions: Set<string>; focus: string | null; visible: boolean; lists: Map<string, SessionsBase>; partials: Map<string, PartialBlock[]> };
 
 // 書いている途中の文だけの知らせを、スマホに送る間隔（セッションごと。Mac の画面には 50ms ごと）
 export const REMOTE_PARTIAL_MS = 300;
@@ -62,6 +69,12 @@ export class RemoteHost {
   // main が出した WebSocket の券（SHA-256 → セッションと期限）。接続のときに、ここに無い券の接続は切らせる
   private readonly tickets = new Map<string, { sessionId: string; until: number }>();
   private status: RemoteStatus = { state: 'off' };
+  // 登録（スマホ）とプロファイルごとに、最後に送ったセッションの一覧。つなぎ直したスマホが、持っている一覧の印を添えて頼んだら、
+  // それとの差分で返す（裏から戻るたびに、全部の一覧を送り直さない）
+  private readonly lastLists = new Map<string, SessionsBase>();
+  // 一覧の印（アプリを起動するたびに変える。起動し直す前の印と取り違えない）
+  private readonly listPrefix = randomBytes(6).toString('base64url');
+  private listCount = 0;
   private credentials: RemoteCredential[] = [];
 
   constructor(
@@ -96,6 +109,7 @@ export class RemoteHost {
     this.config = null;
     this.sessions.clear();
     this.tickets.clear();
+    this.lastLists.clear();
     this.setClients(() => this.clients.clear());
     if (child) {
       child.post({ type: 'close' });
@@ -112,6 +126,7 @@ export class RemoteHost {
 
   // 取り消した登録のセッションを、すべて消す（その接続は切れる）
   removeRegistration(registrationId: string): void {
+    for (const key of [...this.lastLists.keys()]) if (key.startsWith(`${registrationId}\n`)) this.lastLists.delete(key);
     for (const session of [...this.sessions.values()]) if (session.registrationId === registrationId) this.removeSession(session.sessionId);
   }
 
@@ -247,16 +262,66 @@ export class RemoteHost {
     const use = REMOTE_EVENTS[channel];
     if (use === 'mac') return;
     const clientIds: string[] = [];
+    // チェックリストの知らせを、中身の代わりに未読の数だけにする接続（開いていないセッションの分）
+    const unreadOnly: string[] = [];
     for (const [clientId, client] of this.clients) {
       if (clientId === except) continue;
+      // 裏にいる画面には送らない（前に出たら、スマホの画面が取りこぼした分を読み直す。裏にいる間の通知は Web Push で届く）
+      if (!client.visible) continue;
       if (!this.sessions.get(client.sessionId)?.profileIds.includes(profileId)) continue;
       if (use === 'subscribe' && !client.subscriptions.has(channel)) continue;
       // チャットと、開いているセッションの画面にしか出さない知らせ（FOCUSED_ONLY）は、その接続が開いているセッションの分だけ
       // （ほかのセッションは、開いたときに頼んで読み直す。並行して動くセッションが多いと、知らせが続いて通信量と描き直しが増えるため）
       if ((channel === IpcChannel.ChatEvents || FOCUSED_ONLY.has(channel)) && (payload as { sessionId: string }).sessionId !== client.focus) continue;
+      // チェックリストは、開いていないセッションの分は未読の数だけ（中身は数十 KB になり、Claude が書き換えるたびに届く。画面が中身を使うのは
+      // 選んでいるセッションだけで、選んだら読み直す）
+      if (channel === IpcChannel.ChecklistChanged && (payload as { sessionId: string }).sessionId !== client.focus) {
+        unreadOnly.push(clientId);
+        continue;
+      }
       clientIds.push(clientId);
     }
-    if (clientIds.length > 0) this.child.post({ type: 'event', clientIds, channel, payload, profileId });
+    const { sessionId: checklistSession, lists } = payload as { sessionId: string; lists?: Checklist[] };
+    if (unreadOnly.length > 0 && Array.isArray(lists)) {
+      this.child.post({ type: 'event', clientIds: unreadOnly, channel, payload: { sessionId: checklistSession, unread: unreadCount(lists) }, profileId });
+    }
+    if (clientIds.length === 0) return;
+    // 接続ごとに、前に送ったものとの差分にする
+    if (channel === IpcChannel.SessionsChanged) {
+      for (const clientId of clientIds) this.child.post({ type: 'event', clientIds: [clientId], channel, payload: this.listFor(clientId, profileId, payload as SessionSummary[], null), profileId });
+      return;
+    }
+    const batch = payload as IpcEvent[typeof IpcChannel.ChatEvents];
+    if (channel === IpcChannel.ChatEvents && batch.partial) {
+      const key = `${profileId}\n${batch.sessionId}`;
+      for (const clientId of clientIds) {
+        const client = this.clients.get(clientId)!;
+        const partial = encodePartial(client.partials.get(key), batch.partial);
+        client.partials.set(key, batch.partial);
+        this.child.post({ type: 'event', clientIds: [clientId], channel, payload: { ...batch, partial }, profileId });
+      }
+      return;
+    }
+    this.child.post({ type: 'event', clientIds, channel, payload, profileId });
+  }
+
+  // その接続に送るセッションの一覧（前に送ったものとの差分）。listBase: 頼みに添えた、スマホが持っている一覧の印（一覧の頼みの返事のとき）。
+  // 差分のもとにするのは、知らせなら、この接続に前に送った一覧。頼みの返事なら、スマホが持っていると言う印の一覧
+  // （この接続に送ったものか、前の接続に送った最後のもの）。どれも無ければ、全部を送る
+  private listFor(clientId: string, profileId: string, list: SessionSummary[], listBase: string | null | undefined): unknown {
+    const client = this.clients.get(clientId);
+    const registrationId = client ? this.sessions.get(client.sessionId)?.registrationId : undefined;
+    if (!client || !registrationId) return list;
+    const lastKey = `${registrationId}\n${profileId}`;
+    let prev: SessionsBase | null = client.lists.get(profileId) ?? null;
+    if (listBase !== null) {
+      const last = this.lastLists.get(lastKey);
+      prev = prev?.version === listBase ? prev : last && last.version === listBase ? last : null;
+    }
+    const { diff, base } = diffSessions(prev, list, `${this.listPrefix}.${++this.listCount}`);
+    client.lists.set(profileId, base);
+    this.lastLists.set(lastKey, base);
+    return { $sessionsDiff: diff };
   }
 
   // アプリ全体の知らせ（どのプロファイルの画面にも送るもの）を、つながっているどの接続にも 1 回ずつ送る
@@ -265,7 +330,7 @@ export class RemoteHost {
       if (!this.child || this.clients.size === 0) return;
       const use = REMOTE_EVENTS[channel];
       if (use === 'mac') return;
-      const clientIds = [...this.clients].filter(([, client]) => use !== 'subscribe' || client.subscriptions.has(channel)).map(([clientId]) => clientId);
+      const clientIds = [...this.clients].filter(([, client]) => client.visible && (use !== 'subscribe' || client.subscriptions.has(channel))).map(([clientId]) => clientId);
       if (clientIds.length > 0) this.child.post({ type: 'event', clientIds, channel, payload });
     } catch (error) {
       this.deps.log(`遠隔の接続に知らせを送れませんでした（${channel}）: ${String(error)}`);
@@ -370,7 +435,9 @@ export class RemoteHost {
           child.post({ type: 'disconnect', clientId: message.clientId });
           return;
         }
-        this.setClients(() => this.clients.set(message.clientId, { sessionId: message.sessionId, subscriptions: new Set(), focus: null, visible: true }));
+        this.setClients(() =>
+          this.clients.set(message.clientId, { sessionId: message.sessionId, subscriptions: new Set(), focus: null, visible: true, lists: new Map(), partials: new Map() }),
+        );
         break;
       }
       case 'disconnected':
@@ -416,7 +483,13 @@ export class RemoteHost {
     if (message.active) session.lastActive = this.now();
     const caller: RemoteCaller = { kind: 'remote', profileId: message.profileId, clientId: message.clientId, registrationId: session.registrationId };
     try {
-      reply({ ok: true, value: await this.deps.call(caller, message.channel, message.args) });
+      const value = await this.deps.call(caller, message.channel, message.args);
+      // セッションの一覧は、スマホが持っている一覧との差分で返す
+      if (message.kind === 'invoke' && message.channel === IpcChannel.SessionsList && Array.isArray(value) && this.clients.has(message.clientId)) {
+        reply({ ok: true, value: this.listFor(message.clientId, message.profileId, value as SessionSummary[], message.listBase) });
+        return;
+      }
+      reply({ ok: true, value });
     } catch (error) {
       reply({ ok: false, error: error instanceof Error ? error.message : String(error) });
     }

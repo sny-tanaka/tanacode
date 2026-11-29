@@ -620,6 +620,17 @@ describe('WebSocket の口', () => {
     expect(await client.closed).toBe(4001);
   });
 
+  it('一覧の頼みに添えた、スマホが持っている一覧の印（listBase）を main に渡す。文字でない・長すぎるものは渡さない', async () => {
+    const { port, posted } = await start();
+    const client = await connect(port);
+    client.ws.send(JSON.stringify({ id: 1, kind: 'invoke', profileId: 'default', channel: 'sessions:list', args: [], listBase: 'v1' }));
+    client.ws.send(JSON.stringify({ id: 2, kind: 'invoke', profileId: 'default', channel: 'sessions:list', args: [], listBase: 3 }));
+    client.ws.send(JSON.stringify({ id: 3, kind: 'invoke', profileId: 'default', channel: 'sessions:list', args: [], listBase: 'x'.repeat(65) }));
+    await waitFor(() => posted.find((m) => m.type === 'call' && m.id === 3));
+    const calls = posted.filter((m) => m.type === 'call') as { listBase?: string }[];
+    expect(calls.map((m) => m.listBase)).toEqual(['v1', undefined, undefined]);
+  });
+
   it('使わない時間が 30 分を超えたら、次の頼みで切る（4001）', async () => {
     const { port, clock } = await start();
     const client = await connect(port);

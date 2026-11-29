@@ -68,8 +68,14 @@ void transport.start().then(async (ready) => {
     }
     transport.local(IpcChannel.SessionsSelect, data.sessionId);
   });
-  // 画面が前に出ているかを Mac に知らせる（見ているセッションの通知は出さない。Mac の通知と同じ）
-  const reportVisible = () => window.tanacode.remote.setVisible(document.visibilityState === 'visible');
+  // 画面が前に出ているかを Mac に知らせる（見ているセッションの通知は出さない。Mac の通知と同じ）。裏に回ったら接続を閉じ、
+  // 前に出たらつなぎ直す（裏にいる間は、通知を Web Push で受けるだけで、通信しない）
+  const reportVisible = () => {
+    const visible = document.visibilityState === 'visible';
+    window.tanacode.remote.setVisible(visible);
+    if (visible) transport.resume();
+    else transport.suspend();
+  };
   document.addEventListener('visibilitychange', reportVisible);
   reportVisible();
   // 通知に要る Service Worker（画面のファイルはキャッシュさせない）

@@ -4,6 +4,9 @@ import type { ApiTransport } from '@shared/api-bindings';
 import { REMOTE_CHANNELS } from '@shared/remote-channels';
 import { REMOTE_EVENTS } from '@shared/remote-events';
 import { signWithBinding, toBase64 } from './binding';
+import type { PartialBlock } from '@shared/chat';
+import type { ChatBatch, SessionSummary } from '@shared/ipc';
+import { applySessionsDiff, decodePartial, isSessionsDiffWire, type SessionsDiff } from '@shared/remote-diff';
 
 // スマホの画面の window.tanacode の運び役（Issue #464）。Mac の画面の preload（Electron の IPC）の代わりに、遠隔サーバーと WebSocket でやりとりする。
 // - 券（1 回限り・30 秒）を取ってつなぐ: /api/ticket/begin で main の乱数を受け、束縛の鍵で署名して /api/ticket に送る → { type: 'hello', ticket }
@@ -11,6 +14,10 @@ import { signWithBinding, toBase64 } from './binding';
 // - 頼みには、選んだプロファイルと、人の操作の印（active。押す・打つのあと少しの間だけ）を付ける。使わない時間は、印のある頼みでだけ数え直される
 // - 遠隔では呼べないもの（表で same でないもの）は、送らずに手元で断る（知らせは捨てる）
 // - Uint8Array は { "$bytes": "<base64>" } で運ぶ
+// - セッションの一覧と、書いている途中の文は、Mac が差分で送る（remote-diff.ts）。ここで元の形に戻してから画面に渡す。
+//   一覧を頼むときは、持っている一覧の印を添える（同じ印の一覧を Mac が覚えていれば、差分で返る）
+// - 画面が裏に回ったら（suspend）、返事を待っている頼みが済むのを待って接続を閉じ、前に出る（resume）までつなぎ直さない
+//   （裏にいる間は通知を Web Push で受けるだけにして、通信しない）。前に出たら、すぐにつなぎ直して、取りこぼした分を読み直させる
 
 // 人の操作の印を付ける長さ（最後に押した・打ったときから）
 export const ACTIVE_MS = 3000;
@@ -41,7 +48,7 @@ const COALESCE = new Set<string>([
 // つなぎ直すまでの間（失敗が続くと伸ばす）
 const RETRY_MS = [500, 1000, 2000, 5000, 10000];
 
-type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void };
+type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void; channel: string; profileId: string };
 type Message = { channel: string; payload: unknown };
 
 export type RemoteReady = { profileIds: string[]; language: 'ja' | 'en' };
@@ -78,6 +85,11 @@ export class RemoteTransport {
   private nextId = 1;
   private retry = 0;
   private stopped = false;
+  // 画面が裏にいる間（つなぎ直さない）
+  private suspended = false;
+  // 券を取っている・つないでいる途中か（重ねてつながない）
+  private connecting = false;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private lastInput = -Infinity;
   private readonly pending = new Map<number, Pending>();
   private readonly listeners = new Map<string, Set<(payload: unknown) => void>>();
@@ -88,6 +100,10 @@ export class RemoteTransport {
   // 返事を待っている読むだけの頼み（チャンネルと引数 → 送った頼みの返事と、待っている間に頼まれた分の、返ったあとに送り直す頼みの返事）
   private readonly inFlight = new Map<string, { current: Promise<unknown>; next: Promise<unknown> | null }>();
   private everReady = false;
+  // Mac から受けたセッションの一覧と、その印（プロファイルごと。差分を当てる。つなぎ直しても持っておき、頼むときに印を添える）
+  private readonly lists = new Map<string, { version: string; list: SessionSummary[] }>();
+  // Mac から受けた書いている途中の文（プロファイルとセッションごと。差分を当てる。Mac は接続ごとに数えるので、つなぐたびに捨てる）
+  private readonly partials = new Map<string, PartialBlock[]>();
   private readyWaiters: ((ready: RemoteReady) => void)[] = [];
   private readonly fetchImpl: typeof fetch;
   private readonly Socket: typeof WebSocket;
@@ -131,6 +147,36 @@ export class RemoteTransport {
   stop(): void {
     this.stopped = true;
     this.socket?.close();
+  }
+
+  // 画面が裏に回った。返事を待っている頼みが済んだら（長くても idle の上限まで）、接続を閉じ、前に出るまでつなぎ直さない
+  suspend(): void {
+    if (this.stopped || this.suspended) return;
+    this.suspended = true;
+    this.clearRetry();
+    void this.idle().then(() => {
+      if (this.suspended) this.socket?.close();
+    });
+  }
+
+  // 画面が前に出た。閉じていれば、すぐにつなぎ直す（つながったら onReconnected で読み直させる）。
+  // 閉じる前に戻ったときも、裏にいる間は Mac が知らせを送っていないので、読み直させる
+  resume(): void {
+    if (this.stopped || !this.suspended) return;
+    this.suspended = false;
+    if (this.ready && this.socket) {
+      if (this.everReady) this.options.onReconnected?.();
+      return;
+    }
+    if (this.socket || this.connecting) return;
+    this.clearRetry();
+    this.retry = 0;
+    void this.connect();
+  }
+
+  private clearRetry(): void {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
   }
 
   // window.tanacode を組み立てるための運び方
@@ -181,13 +227,16 @@ export class RemoteTransport {
     return created.current;
   }
 
-  private send(kind: 'invoke' | 'send', channel: string, args: unknown[]): Promise<unknown> {
+  // full: セッションの一覧を、印を添えずに頼む（全部が返る）
+  private send(kind: 'invoke' | 'send', channel: string, args: unknown[], full = false): Promise<unknown> {
     const id = this.nextId++;
     const active = this.now() - this.lastInput < ACTIVE_MS;
-    const text = JSON.stringify({ id, kind, profileId: this.profileId, channel, args: args.map(encode), active });
+    const profileId = this.profileId;
+    const listBase = kind === 'invoke' && channel === IpcChannel.SessionsList && !full ? this.lists.get(profileId)?.version : undefined;
+    const text = JSON.stringify({ id, kind, profileId, channel, args: args.map(encode), active, ...(listBase ? { listBase } : {}) });
     const result =
       kind === 'invoke'
-        ? new Promise<unknown>((resolve, reject) => this.pending.set(id, { resolve, reject }))
+        ? new Promise<unknown>((resolve, reject) => this.pending.set(id, { resolve, reject, channel, profileId }))
         : Promise.resolve(undefined);
     if (RESEND_ON_READY.has(channel)) this.resend.set(channel, args);
     this.write(text, id);
@@ -265,14 +314,18 @@ export class RemoteTransport {
   }
 
   private async connect(): Promise<void> {
-    if (this.stopped) return;
+    if (this.stopped || this.suspended || this.connecting) return;
+    this.connecting = true;
     const ticket = await this.ticket();
+    this.connecting = false;
     if (ticket === 'signed-out') {
       this.stopped = true;
       this.options.onSignedOut();
       return;
     }
     if (!ticket) return this.later();
+    // 券を取っている間に裏に回ったら、つながない（前に出たら resume がつなぐ）
+    if (this.suspended) return;
     const url = new URL('/ws', location.href);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     const socket = new this.Socket(url.toString());
@@ -298,10 +351,14 @@ export class RemoteTransport {
   }
 
   private later(): void {
-    if (this.stopped) return;
+    if (this.stopped || this.suspended) return;
     const wait = RETRY_MS[Math.min(this.retry, RETRY_MS.length - 1)];
     this.retry += 1;
-    setTimeout(() => void this.connect(), wait);
+    this.clearRetry();
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      void this.connect();
+    }, wait);
   }
 
   private received(text: string): void {
@@ -313,6 +370,8 @@ export class RemoteTransport {
     }
     if (message.type === 'ready') {
       this.ready = true;
+      // 途中の文の差分は、接続ごと（Mac は新しい接続には全部を送る）
+      this.partials.clear();
       this.retry = 0;
       this.options.onConnection?.(true);
       // つなぎ直したら、多い知らせと、接続ごとに覚えるもの（開いているセッション）を送り直してから、ためていたものを送る（古すぎるものは断る）
@@ -334,15 +393,61 @@ export class RemoteTransport {
       const waiter = this.pending.get(message.id);
       if (!waiter) return;
       this.pending.delete(message.id);
-      if (message.ok === true) waiter.resolve(decode(message.value));
-      else waiter.reject(new Error(typeof message.error === 'string' ? message.error : 'failed'));
+      if (message.ok === true) {
+        const value = decode(message.value);
+        if (waiter.channel === IpcChannel.SessionsList && isSessionsDiffWire(value)) {
+          // 持っている一覧に当てられなければ（印が食い違う）、全部を頼み直す
+          const list = this.applyList(waiter.profileId, value.$sessionsDiff);
+          waiter.resolve(list ?? this.send('invoke', IpcChannel.SessionsList, [], true));
+        } else waiter.resolve(value);
+      } else waiter.reject(new Error(typeof message.error === 'string' ? message.error : 'failed'));
       return;
     }
     if (typeof message.event === 'string') {
       // プロファイルの知らせは、選んだプロファイルのものだけを受ける（アプリ全体の知らせには profileId が無い）
       if (typeof message.profileId === 'string' && message.profileId !== this.profileId) return;
       const event: Message = { channel: message.event, payload: decode(message.payload) };
-      for (const listener of [...(this.listeners.get(event.channel) ?? [])]) listener(event.payload);
+      if (event.channel === IpcChannel.SessionsChanged && isSessionsDiffWire(event.payload)) {
+        const list = this.applyList(this.profileId, event.payload.$sessionsDiff);
+        if (!list) {
+          // 当てられなければ、全部を頼み直して、届いた一覧として渡す
+          void this.send('invoke', IpcChannel.SessionsList, [], true).then(
+            (full) => this.dispatch(IpcChannel.SessionsChanged, full),
+            () => {},
+          );
+          return;
+        }
+        event.payload = list;
+      }
+      if (event.channel === IpcChannel.ChatEvents) event.payload = this.decodeChat(event.payload as ChatBatch);
+      this.dispatch(event.channel, event.payload);
     }
+  }
+
+  private dispatch(channel: string, payload: unknown): void {
+    for (const listener of [...(this.listeners.get(channel) ?? [])]) listener(payload);
+  }
+
+  // セッションの一覧の差分を、持っている一覧に当てる（当てられなければ null）
+  private applyList(profileId: string, diff: SessionsDiff): SessionSummary[] | null {
+    const have = this.lists.get(profileId);
+    if (diff.base !== '' && have?.version !== diff.base) return null;
+    const list = applySessionsDiff(diff.base === '' ? [] : have!.list, diff);
+    this.lists.set(profileId, { version: diff.version, list });
+    return list;
+  }
+
+  // 書いている途中の文の差分を、前に受けたものに当てる。食い違えば（起こらないはず）途中の文を渡さない（書き終わった文は、会話のイベントで届く）
+  private decodeChat(batch: ChatBatch): ChatBatch {
+    if (!batch.partial) return batch;
+    const key = `${this.profileId}\n${batch.sessionId}`;
+    const partial = decodePartial(this.partials.get(key), batch.partial);
+    if (!partial) {
+      this.partials.delete(key);
+      const { partial: _, ...rest } = batch;
+      return rest;
+    }
+    this.partials.set(key, partial);
+    return { ...batch, partial };
   }
 }

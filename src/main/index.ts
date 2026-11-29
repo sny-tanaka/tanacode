@@ -53,6 +53,7 @@ import type { AgentLogRef, TaskRef } from '@shared/task';
 import { listCommands } from './commands';
 import { imageOf } from './image-cache';
 import { DEFAULT_PTY_SIZE } from './session-manager';
+import { snapshotSince } from './snapshot-since';
 import { readModelCatalog } from './model-catalog';
 import { SystemMonitor } from './system-monitor';
 import { ClaudeCompatMonitor } from './claude-compat';
@@ -906,7 +907,8 @@ function registerIpc(): void {
   handle(IpcChannel.SessionsDeleteBackup, (e, root: string, ref: string) => P(e).manager.deleteBackup(root, ref));
   handle(IpcChannel.SessionsRemoveLeftWorktree, (e, id: string) => P(e).removeLeftWorktree(id));
   handle(IpcChannel.SessionsUnarchive, (e, id: string) => P(e).manager.unarchive(id));
-  handle(IpcChannel.SessionsSnapshot, (e, id: string) => P(e).manager.snapshot(id));
+  // since は形を確かめてから使う（違えば全部を返す）
+  handle(IpcChannel.SessionsSnapshot, (e, id: string, since?: unknown) => P(e).manager.snapshot(id, snapshotSince(since)));
   const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []);
   handle(IpcChannel.SessionsSubmit, (e, id: string, text: string, attachments: string[], pastes?: string[], options?: SubmitOptions) => {
     const manager = P(e).manager;

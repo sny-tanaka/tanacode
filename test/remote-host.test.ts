@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { IpcChannel } from '@shared/ipc';
 import { REMOTE_TICKET_MS, REMOTE_TICKETS_PER_SESSION, type HostMessage, type RemoteSession } from '@shared/remote-protocol';
 import { RemoteHost, REMOTE_PARTIAL_MS, type ServerProcess } from '../src/main/remote-host';
+import type { PartialBlock } from '@shared/chat';
+import { decodePartial } from '@shared/remote-diff';
 
 // main の側の、遠隔サーバーの持ち手（src/main/remote-host.ts）。遠隔サーバーを作り物にして、伝文を送り合う
 
@@ -193,7 +195,7 @@ describe('RemoteHost', () => {
     t.posted.length = 0;
     t.host.emit('default', IpcChannel.SessionsChanged, []);
     t.host.emit('default', IpcChannel.McpSettingsOpen, undefined);
-    expect(t.posted).toEqual([{ type: 'event', clientIds: ['c1'], channel: IpcChannel.SessionsChanged, payload: [], profileId: 'default' }]);
+    expect(t.posted).toEqual([{ type: 'event', clientIds: ['c1'], channel: IpcChannel.SessionsChanged, payload: { $sessionsDiff: expect.objectContaining({ base: '', upsert: [], remove: [] }) }, profileId: 'default' }]);
   });
 
   it('1 つの接続にだけ送る（ミラーリングの絵）。そのプロファイルを許していない・知らない接続には送らない。接続の登録を読める', () => {
@@ -240,7 +242,16 @@ describe('RemoteHost', () => {
       t.host.setFocus('c1', 'chat-a');
       t.posted.length = 0;
       const partial = (text: string, sessionId = 'chat-a') => ({ sessionId, fromSeq: 5, events: [], live: true, partial: [{ id: 'p', kind: 'text', text }] }) as never;
-      const sent = () => t.posted.map((m) => ((m as { payload: { partial?: { text: string }[]; events: unknown[] } }).payload.partial?.[0]?.text ?? `events:${(m as { payload: { events: unknown[] } }).payload.events.length}`));
+      // 途中の文は、前に送ったものとの差分で届くので、スマホの運び役と同じに戻して見る
+      const sent = () => {
+        let prev: PartialBlock[] | undefined;
+        return t.posted.map((m) => {
+          const payload = (m as { payload: { partial?: unknown[]; events: unknown[] } }).payload;
+          if (!payload.partial) return `events:${payload.events.length}`;
+          prev = decodePartial(prev, payload.partial) ?? undefined;
+          return prev?.[0]?.text;
+        });
+      };
       t.host.emit('default', IpcChannel.ChatEvents, partial('あ'));
       t.host.emit('default', IpcChannel.ChatEvents, partial('あい'));
       t.host.emit('default', IpcChannel.ChatEvents, partial('あいう'));
@@ -567,5 +578,105 @@ describe('RemoteHost', () => {
     expect(() => t.host.emit('default', IpcChannel.SessionsChanged, [])).not.toThrow();
     expect(() => t.host.emitAll(IpcChannel.ClaudeVersionChanged, null as never)).not.toThrow();
     expect(t.log).toHaveBeenCalledTimes(2);
+  });
+
+  it('裏にいる接続（visible でない）には、知らせを送らない。前に出たら、また送る', () => {
+    const t = setup();
+    t.host.addSession(session());
+    t.host.start(CONFIG);
+    t.toHost({ type: 'connected', clientId: 'c1', sessionId: 's1', ticket: t.host.grantTicket('s1') });
+    t.toHost({ type: 'connected', clientId: 'c2', sessionId: 's1', ticket: t.host.grantTicket('s1') });
+    t.host.setFocus('c1', 'chat-a');
+    t.host.setVisible('c1', false);
+    t.posted.length = 0;
+    t.host.emit('default', IpcChannel.QuestionChanged, { sessionId: 'chat-a', question: null } as never);
+    t.host.emit('default', IpcChannel.ChatEvents, { sessionId: 'chat-a', fromSeq: 0, events: [{ type: 'turn-end' }], live: true });
+    t.host.emitAll(IpcChannel.ClaudeVersionChanged, null as never);
+    expect(t.posted.map((m) => (m as { clientIds: string[] }).clientIds)).toEqual([['c2'], ['c2']]);
+    t.host.setVisible('c1', true);
+    t.posted.length = 0;
+    t.host.emit('default', IpcChannel.QuestionChanged, { sessionId: 'chat-a', question: null } as never);
+    expect(t.posted.map((m) => (m as { clientIds: string[] }).clientIds)).toEqual([['c1', 'c2']]);
+  });
+
+  it('セッションの一覧は、接続ごとに前に送ったものとの差分で送る', () => {
+    const t = setup();
+    t.host.addSession(session());
+    t.host.start(CONFIG);
+    t.toHost({ type: 'connected', clientId: 'c1', sessionId: 's1', ticket: t.host.grantTicket('s1') });
+    const a = { id: 'a', updatedAt: 2, state: 'idle' } as never;
+    const b = { id: 'b', updatedAt: 1, state: 'idle' } as never;
+    const diffs = () => t.posted.filter((m) => m.type === 'event').map((m) => (m as { payload: { $sessionsDiff: unknown } }).payload.$sessionsDiff);
+    t.posted.length = 0;
+    t.host.emit('default', IpcChannel.SessionsChanged, [a, b]);
+    // 途中からつないだ接続には、全部
+    t.toHost({ type: 'connected', clientId: 'c2', sessionId: 's1', ticket: t.host.grantTicket('s1') });
+    const working = { id: 'b', updatedAt: 1, state: 'working' } as never;
+    t.host.emit('default', IpcChannel.SessionsChanged, [a, working]);
+    const [first, toC1, toC2] = diffs() as { base: string; version: string; upsert: { id: string }[]; remove: string[] }[];
+    expect(first).toMatchObject({ base: '', upsert: [a, b], remove: [] });
+    expect(toC1).toMatchObject({ base: first.version, upsert: [working], remove: [] });
+    expect(toC2).toMatchObject({ base: '', upsert: [a, working] });
+  });
+
+  it('一覧の頼みに、スマホが持っている一覧の印が添えてあれば、前の接続に送った最後の一覧との差分で返す。知らない印なら全部', async () => {
+    let list: unknown[] = [{ id: 'a', updatedAt: 2 }, { id: 'b', updatedAt: 1 }];
+    const t = setup(async () => list);
+    t.host.addSession(session());
+    t.host.start(CONFIG);
+    t.toHost({ type: 'connected', clientId: 'c1', sessionId: 's1', ticket: t.host.grantTicket('s1') });
+    t.toHost({ type: 'call', id: 1, clientId: 'c1', profileId: 'default', kind: 'invoke', channel: IpcChannel.SessionsList, args: [] });
+    await flush();
+    const reply = () => (t.posted.at(-1) as { value: { $sessionsDiff: { base: string; version: string; upsert: unknown[] } } }).value.$sessionsDiff;
+    const first = reply();
+    expect(first).toMatchObject({ base: '', upsert: list });
+    // 裏に回って切れ、つなぎ直した
+    t.toHost({ type: 'disconnected', clientId: 'c1' });
+    list = [{ id: 'a', updatedAt: 2 }, { id: 'b', updatedAt: 1, title: '新' }];
+    t.toHost({ type: 'connected', clientId: 'c2', sessionId: 's1', ticket: t.host.grantTicket('s1') });
+    t.toHost({ type: 'call', id: 2, clientId: 'c2', profileId: 'default', kind: 'invoke', channel: IpcChannel.SessionsList, args: [], listBase: first.version });
+    await flush();
+    const second = reply();
+    expect(second).toMatchObject({ base: first.version, upsert: [list[1]], remove: [] });
+    t.toHost({ type: 'call', id: 3, clientId: 'c2', profileId: 'default', kind: 'invoke', channel: IpcChannel.SessionsList, args: [], listBase: 'unknown' });
+    await flush();
+    expect(reply()).toMatchObject({ base: '', upsert: list });
+  });
+
+  it('書いている途中の文は、接続ごとに前に送ったものの続きだけを送る（途中から開いた接続には全部）', () => {
+    const t = setup();
+    t.host.addSession(session());
+    t.host.start(CONFIG);
+    t.toHost({ type: 'connected', clientId: 'c1', sessionId: 's1', ticket: t.host.grantTicket('s1') });
+    t.toHost({ type: 'connected', clientId: 'c2', sessionId: 's1', ticket: t.host.grantTicket('s1') });
+    t.host.setFocus('c1', 'chat-a');
+    const batch = (text: string) => ({ sessionId: 'chat-a', fromSeq: 1, events: [{ type: 'info', id: 'i', text: '' }], live: true, partial: [{ id: 'p', kind: 'text', text }] }) as never;
+    t.posted.length = 0;
+    t.host.emit('default', IpcChannel.ChatEvents, batch('パンは'));
+    t.host.setFocus('c2', 'chat-a');
+    t.host.emit('default', IpcChannel.ChatEvents, batch('パンは小麦'));
+    const partials = t.posted.map((m) => [(m as { clientIds: string[] }).clientIds, (m as { payload: { partial: unknown } }).payload.partial]);
+    expect(partials).toEqual([
+      [['c1'], [{ id: 'p', kind: 'text', text: 'パンは' }]],
+      [['c1'], [{ id: 'p', kind: 'text', from: 3, add: '小麦' }]],
+      [['c2'], [{ id: 'p', kind: 'text', text: 'パンは小麦' }]],
+    ]);
+  });
+
+  it('チェックリストは、開いているセッションの分だけ中身を送り、ほかの接続には未読の数だけを送る', () => {
+    const t = setup();
+    t.host.addSession(session());
+    t.host.start(CONFIG);
+    t.toHost({ type: 'connected', clientId: 'c1', sessionId: 's1', ticket: t.host.grantTicket('s1') });
+    t.toHost({ type: 'connected', clientId: 'c2', sessionId: 's1', ticket: t.host.grantTicket('s1') });
+    t.host.setFocus('c1', 'chat-a');
+    t.posted.length = 0;
+    const reply = { kind: 'reply', author: 'claude', text: '済み', at: 2 };
+    const lists = [{ id: 'l', name: 'やること', description: '', nextNumber: 2, createdBy: 'human', createdAt: 0, cards: [{ id: 'c', number: 1, title: 't', body: '', checked: false, createdBy: 'human', createdAt: 0, updatedAt: 0, thread: [reply], readByHuman: 1, readByClaude: 1 }] }];
+    t.host.emit('default', IpcChannel.ChecklistChanged, { sessionId: 'chat-a', lists } as never);
+    expect(t.posted).toEqual([
+      { type: 'event', clientIds: ['c2'], channel: IpcChannel.ChecklistChanged, payload: { sessionId: 'chat-a', unread: 1 }, profileId: 'default' },
+      { type: 'event', clientIds: ['c1'], channel: IpcChannel.ChecklistChanged, payload: { sessionId: 'chat-a', lists }, profileId: 'default' },
+    ]);
   });
 });

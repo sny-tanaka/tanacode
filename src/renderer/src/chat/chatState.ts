@@ -528,16 +528,26 @@ function apply(state: ChatState, event: ChatEvent, rows: Rows): ChatState {
   }
 }
 
-type Entry = { chat: ChatState; partial: PartialBlock[]; nextSeq: number };
+// epoch: 最後に読んだスナップショットの、main の控えの印（続きだけを頼むときに添える）
+type Entry = { chat: ChatState; partial: PartialBlock[]; nextSeq: number; epoch?: string };
 
 // 書いている途中の文を消すイベント。ターンの終わり（書きかけのまま会話ログに出なかった文は残さない。main も同じ配信で消す）・終了・/clear・起動。
 // 巻き戻しの組み立て直し（replace）では、書いている途中の文は main が持つものなので残す
 const CLEARS_PARTIAL = new Set<ChatEvent['type']>(['turn-end', 'process-exit', 'reset', 'process-start']);
 
-function withSnapshot(current: Entry | undefined, { fromSeq, events, partial }: SessionSnapshot): Entry | undefined {
-  // スナップショット取得中に届いたライブ配信の方が新しければそちらを残す
-  if (current && current.nextSeq >= fromSeq + events.length) return current;
-  return { chat: chatFromEvents(events), partial: partial ?? NO_PARTIAL, nextSeq: fromSeq + events.length };
+function withSnapshot(current: Entry | undefined, snapshot: SessionSnapshot): Entry | undefined {
+  const { fromSeq, events, partial, epoch, delta } = snapshot;
+  // 続きだけ（delta）は、ライブの配信と同じに当てる（持っているものの続きでなければ、当てずに読み直す側に任せる）
+  if (delta) {
+    if (!current || current.epoch !== epoch || fromSeq > current.nextSeq) return current;
+    const next = withBatch(current, { sessionId: snapshot.sessionId, fromSeq, events, live: false, partial: partial ?? NO_PARTIAL });
+    return next && next.epoch !== epoch ? { ...next, epoch } : next;
+  }
+  // スナップショット取得中に届いたライブ配信の方が新しければそちらを残す（印は覚え直す。次に続きだけを頼めるように）。
+  // 持っているものが別の控え（作り直す前）のものなら、通し番号を比べられないので置き換える
+  const sameRuntime = !current?.epoch || !epoch || current.epoch === epoch;
+  if (current && sameRuntime && current.nextSeq >= fromSeq + events.length) return current.epoch === epoch ? current : { ...current, epoch };
+  return { chat: chatFromEvents(events), partial: partial ?? NO_PARTIAL, nextSeq: fromSeq + events.length, epoch };
 }
 
 // 書いている途中の文（partial）は、届いたら今の全部に置き換える。イベントの無い配信（途中の文だけ）は、通し番号を進めない。
@@ -550,11 +560,12 @@ function withBatch(current: Entry | undefined, { fromSeq, events, partial }: Cha
   if (!fresh && !latest) return current;
   const { chat, added } = fresh ? applyEvents(base.chat, fresh) : { chat: base.chat, added: [] as const };
   const nextSeq = fresh ? fromSeq + events.length : base.nextSeq;
-  if (!latest) return { chat, partial: fresh?.some((e) => CLEARS_PARTIAL.has(e.type)) ? NO_PARTIAL : base.partial, nextSeq };
+  const epoch = base.epoch;
+  if (!latest) return { chat, partial: fresh?.some((e) => CLEARS_PARTIAL.has(e.type)) ? NO_PARTIAL : base.partial, nextSeq, epoch };
   const removed = base.partial.filter((p) => !latest.some((q) => q.id === p.id));
   const items = settled(chat.items, added, removed);
   // 途中の文しか変わらない配信では、チャットは前のまま（App を描き直さない）
-  return { chat: items === chat.items ? chat : { ...chat, items }, partial: latest, nextSeq };
+  return { chat: items === chat.items ? chat : { ...chat, items }, partial: latest, nextSeq, epoch };
 }
 
 // 外れた途中の文の代わりに、同じ配信で出た本文・思考（added。足した順）に印を付ける（main は、会話ログに出たブロックを、その行のイベントと
@@ -703,15 +714,24 @@ export function useSessionChats(selectedId: string | null, listed: ReadonlySet<s
       }
       const entry = { again: false };
       loading.current.set(sessionId, entry);
-      void window.tanacode.sessions
-        .snapshot(sessionId)
-        .then((snapshot) => change(sessionId, (prev) => withSnapshot(prev, snapshot)))
+      // 持っているチャットがあれば、その続きだけを頼む（スマホの画面が、開くたび・つなぎ直すたびに会話の全部を読み直さない）
+      const have = peek(sessionId);
+      const since = have?.epoch ? { seq: have.nextSeq, epoch: have.epoch } : undefined;
+      void (since ? window.tanacode.sessions.snapshot(sessionId, since) : window.tanacode.sessions.snapshot(sessionId))
+        .then((snapshot) => {
+          // 続きを当てられなかった（読み終える前に捨てた・別の控えのものに替わった）ら、読み直す（持っていなければ全部、違う控えのものなら main が全部を返す）
+          if (snapshot.delta && peek(sessionId)?.epoch !== snapshot.epoch) {
+            entry.again = true;
+            return;
+          }
+          change(sessionId, (prev) => withSnapshot(prev, snapshot));
+        })
         .finally(() => {
           loading.current.delete(sessionId);
           if (entry.again) load(sessionId);
         });
     },
-    [change],
+    [change, peek],
   );
 
   useEffect(

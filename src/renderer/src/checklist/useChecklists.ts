@@ -17,30 +17,37 @@ export function useChecklists(selectedId: string | null, listed: ReadonlySet<str
 } {
   const { valueOf, update } = useSessionValues<Checklist[], Checklist[]>(selectedId, listed, NO_LISTS);
   const [unread, setUnread] = useState<ChecklistUnread>({});
+  const setCount = useCallback((sessionId: string, count: number) => {
+    setUnread((prev) => {
+      if ((prev[sessionId] ?? 0) === count) return prev;
+      const { [sessionId]: _, ...rest } = prev;
+      return count > 0 ? { ...rest, [sessionId]: count } : rest;
+    });
+  }, []);
   const set = useCallback(
     (sessionId: string, lists: Checklist[]) => {
       // 中身が同じなら入れ替えない（読み直し・つなぎ直しで、App を描き直さない）
       update(sessionId, (prev) => (prev === undefined ? lists : keepIfSame(prev, lists)));
-      const count = unreadCount(lists);
-      setUnread((prev) => {
-        if ((prev[sessionId] ?? 0) === count) return prev;
-        const { [sessionId]: _, ...rest } = prev;
-        return count > 0 ? { ...rest, [sessionId]: count } : rest;
-      });
+      setCount(sessionId, unreadCount(lists));
     },
-    [update],
+    [update, setCount],
   );
   useEffect(() => {
     const readUnread = () => void window.tanacode.checklist.unread().then((next) => setUnread((prev) => keepIfSame(prev, next)), () => {});
     readUnread();
-    const off = window.tanacode.checklist.onChanged(({ sessionId, lists }) => set(sessionId, lists));
+    const off = window.tanacode.checklist.onChanged((changed) => {
+      if ('lists' in changed) return set(changed.sessionId, changed.lists);
+      // 未読の数だけ（スマホの画面で、開いていないセッション）。持っている中身は古くなったので捨てる（開いたら読み直す。App の loadSelected）
+      update(changed.sessionId, () => undefined as unknown as Checklist[]);
+      setCount(changed.sessionId, changed.unread);
+    });
     // スマホの画面で、つなぎ直したとき（切れていた間の、ほかのセッションの未読の数の変化は届いていない）
     const offResync = onRemoteResync(readUnread);
     return () => {
       off();
       offResync();
     };
-  }, [set]);
+  }, [set, update, setCount]);
   const load = useCallback(
     (sessionId: string) => {
       void window.tanacode.checklist.get(sessionId).then((lists) => set(sessionId, lists), () => {});

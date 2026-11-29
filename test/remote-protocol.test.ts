@@ -12,6 +12,7 @@ describe('parseServerMessage（遠隔サーバーから届いた伝文の形）'
     [{ type: 'disconnected', clientId: 'c' }],
     [{ type: 'call', id: 1, clientId: 'c', profileId: 'default', kind: 'invoke', channel: 'sessions:list', args: [], active: true }],
     [{ type: 'call', id: 1, clientId: 'c', profileId: 'default', kind: 'send', channel: 'sessions:list', args: [], active: false }],
+    [{ type: 'call', id: 1, clientId: 'c', profileId: 'default', kind: 'invoke', channel: 'sessions:list', args: [], active: false, listBase: 'v1' }],
     [{ type: 'subscribe', clientId: 'c', channels: ['pty:data'] }],
     [{ type: 'session-expired', sessionId: 's' }],
   ])('形の合う伝文は、そのまま使う: %j', (message) => {

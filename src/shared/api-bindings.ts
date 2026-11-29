@@ -22,7 +22,7 @@ export function createApi({ invoke, send, subscribe, pathForFile, language }: Ap
       archive: (id, options) => invoke(IpcChannel.SessionsArchive, id, options),
       unarchive: (id) => invoke(IpcChannel.SessionsUnarchive, id),
       focus: (id) => send(IpcChannel.SessionsFocus, id),
-      snapshot: (id) => invoke(IpcChannel.SessionsSnapshot, id),
+      snapshot: (id, since) => invoke(IpcChannel.SessionsSnapshot, id, since),
       submit: (id, text, attachments, pastes, options) => invoke(IpcChannel.SessionsSubmit, id, text, attachments, pastes, options),
       interrupt: (id) => send(IpcChannel.SessionsInterrupt, id),
       dismissSuggestion: (id) => send(IpcChannel.SessionsDismissSuggestion, id),

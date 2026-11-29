@@ -427,6 +427,39 @@ describe('main からの配信（useSessionChats）', () => {
     expect(result.current.chatOf('s1').items.map((i) => i.id)).toEqual(['u1', 'u2']);
   });
 
+  it('印（epoch）付きのスナップショットを持っていれば、次はその続きだけを頼み、続き（delta）をライブの配信と同じに当てる', async () => {
+    const replies: unknown[] = [
+      { sessionId: 's1', epoch: 'e1', fromSeq: 0, events: [{ type: 'user', id: 'u1', text: '一' }] },
+      { sessionId: 's1', epoch: 'e1', fromSeq: 2, events: [{ type: 'user', id: 'u3', text: '三' }], partial: [{ id: 'p', kind: 'text', text: '途中' }], delta: true },
+    ];
+    api = mockApi({ 'sessions.snapshot': () => Promise.resolve(replies.shift()) });
+    api.install();
+    const { result } = renderHook(() => useSessionChats('s1', null));
+    await act(async () => result.current.load('s1'));
+    // 読んだあとに届いたライブの配信
+    act(() => api.emit('sessions.onChat', { sessionId: 's1', fromSeq: 1, events: [{ type: 'user', id: 'u2', text: '二' }], live: true }));
+    await act(async () => result.current.load('s1'));
+    expect(api.argsOf('sessions.snapshot')).toEqual([['s1'], ['s1', { seq: 2, epoch: 'e1' }]]);
+    expect(result.current.chatOf('s1').items.map((i) => i.id)).toEqual(['u1', 'u2', 'u3']);
+    expect(result.current.partials.get('s1')).toEqual([{ id: 'p', kind: 'text', text: '途中' }]);
+  });
+
+  it('続き（delta）の印が持っているものと違えば当てずに読み直し、別の控えの全部は、通し番号を比べずに置き換える', async () => {
+    const replies: unknown[] = [
+      { sessionId: 's1', epoch: 'e1', fromSeq: 0, events: [{ type: 'user', id: 'u1', text: '一' }] },
+      { sessionId: 's1', epoch: 'e2', fromSeq: 1, events: [{ type: 'user', id: 'x', text: '別' }], delta: true },
+      { sessionId: 's1', epoch: 'e2', fromSeq: 0, events: [{ type: 'user', id: 'n1', text: '新' }] },
+    ];
+    api = mockApi({ 'sessions.snapshot': () => Promise.resolve(replies.shift()) });
+    api.install();
+    const { result } = renderHook(() => useSessionChats('s1', null));
+    await act(async () => result.current.load('s1'));
+    await act(async () => result.current.load('s1'));
+    await act(async () => {});
+    expect(api.argsOf('sessions.snapshot')).toEqual([['s1'], ['s1', { seq: 1, epoch: 'e1' }], ['s1', { seq: 1, epoch: 'e1' }]]);
+    expect(result.current.chatOf('s1').items.map((i) => i.id)).toEqual(['n1']);
+  });
+
   it('スマホの画面では、開いたセッションを毎回読み直す（Mac の画面では読み直さない）', async () => {
     const mac = renderHook(() => useSessionChats('s1', null));
     expect(api.argsOf('sessions.snapshot')).toEqual([]);
