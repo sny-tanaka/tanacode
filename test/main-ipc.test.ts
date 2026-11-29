@@ -23,6 +23,7 @@ import {
   remoteChannels,
   mainWindow,
   manager,
+  menuItem,
   sendFromRenderer,
   sendWith,
   sentToRenderer,
@@ -1123,6 +1124,24 @@ describe('通知・モデル・翻訳', () => {
     await invoke(IpcChannel.NotificationsSet, true);
     await expect(invoke(IpcChannel.NotificationsGet)).resolves.toBe(true);
     expect(savedSettings().notifications).toBe(true);
+  });
+
+  it('報告の無い完了も通知するかの設定は、true のときだけオンにして保存し、メニューバーのチェックも合わせる（スマホからも変えられる）', async () => {
+    await boot();
+    await expect(invoke(IpcChannel.NotificationsPlainGet)).resolves.toBe(true);
+    await invoke(IpcChannel.NotificationsPlainSet, false);
+    await expect(invoke(IpcChannel.NotificationsPlainGet)).resolves.toBe(false);
+    expect(savedSettings().plainNotices).toBe(false);
+    expect(menuItem('plainNotices').checked).toBe(false);
+    await invoke(IpcChannel.NotificationsPlainSet, 'yes');
+    await expect(invoke(IpcChannel.NotificationsPlainGet)).resolves.toBe(false);
+    await invokeRemote(DEFAULT_PROFILE_ID, IpcChannel.NotificationsPlainSet, true);
+    await expect(invoke(IpcChannel.NotificationsPlainGet)).resolves.toBe(true);
+    expect(menuItem('plainNotices').checked).toBe(true);
+    // メニューバーで変えても保存する
+    menuItem('plainNotices').checked = false;
+    menuItem('plainNotices').click?.(menuItem('plainNotices'));
+    expect(savedSettings().plainNotices).toBe(false);
   });
 
   it('Claude に送る文は、アプリ全体の設定に、画面が送った欄だけを今の保存の値に重ねて保存する（null・空は既定に戻す。既定の文と同じ欄・知らない欄は持たない）。予約と最適化圧縮は、送るたびにそれを読む', async () => {

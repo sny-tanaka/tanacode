@@ -479,6 +479,8 @@ export class Profile {
     const report = this.reports.take(id);
     if (report) return snippet(report);
     if (notice === 'work' && this.scheduled?.hasClaudeWakeup(id)) return null;
+    // 報告の無い完了の通知は、出さない設定もある（Mac とスマホの両方。メニューバー・スマホの引き出しで変える）
+    if (!this.appSettings.plainNoticesEnabled()) return null;
     return t(notice === 'compact' ? 'main.notification.compactCompleted' : 'main.notification.turnCompleted');
   }
 

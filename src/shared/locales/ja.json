@@ -67,6 +67,7 @@
       "notRecentFolder": "最近使ったフォルダではありません"
     },
     "menu": {
+      "plainNotices": "報告の無い完了も通知する",
       "notifyUpdates": "新しいバージョンが出たら通知する",
       "updateOnQuit": "終了するときに新しいバージョンを入れる（Homebrew）",
       "mcpSettings": "MCP の設定…",
@@ -2648,7 +2649,10 @@
       "off": "通知を受け取る",
       "on": "通知を受け取っています（押すと止める）",
       "denied": "通知が許可されていません",
-      "deniedTip": "iPhone の設定の「通知」で、tanacode を許可してください"
+      "deniedTip": "iPhone の設定の「通知」で、tanacode を許可してください",
+      "plainOn": "報告の無い完了も通知しています（押すと止める）",
+      "plainOff": "報告の無い完了は通知しません（押すと通知する）",
+      "plainTip": "Claude の報告の無い「作業が完了しました」などの通知。Mac の通知にも同じ設定が効きます"
     },
     "logoutConfirm": "この端末からログアウトしますか？ 次に使うときは、Face ID でログインし直します。",
     "mirror": {

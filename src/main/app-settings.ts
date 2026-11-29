@@ -13,7 +13,9 @@ export type StoredSettingsFile = { id: string; name: string; path: string };
 
 // アプリ全体の設定は、既定のプロファイルのファイル（userData/settings.json）だけを使う。足したプロファイルのファイル（profiles/<id>/settings.json）で使うのは、
 // settingsFiles（登録した設定ファイル）だけ（index.ts の openProfile）
-// notifications: macOS の通知を出すか / updateCheck: GitHub の Releases で新しいバージョンが出たら通知するか /
+// notifications: macOS の通知を出すか /
+// plainNotices: 報告（report_result）の無い完了の通知（「作業が完了しました」「コンテキストの最適化が完了しました」）も出すか。Mac とスマホの通知の両方に効く /
+// updateCheck: GitHub の Releases で新しいバージョンが出たら通知するか /
 // updateOnQuit: Homebrew で入れたとき、終了するときに新しいバージョンを入れるか /
 // settingsFiles: セッションごとに選んで、標準の設定に重ねて起動する設定ファイル /
 // browserControl: Claude にアプリ内ブラウザを操作させるか（起動する Claude Code に MCP サーバーを足すか）/
@@ -38,6 +40,7 @@ export type StoredSettingsFile = { id: string; name: string; path: string };
 // remoteRegistrationsSeq: 遠隔操作で登録した端末の一覧（remote-registrations.ts）の通し番号の控え（巻き戻しを見つける）
 type Values = {
   notifications: boolean;
+  plainNotices: boolean;
   updateCheck: boolean;
   updateOnQuit: boolean;
   settingsFiles: StoredSettingsFile[];
@@ -75,6 +78,14 @@ export class AppSettings {
 
   setNotificationsEnabled(on: boolean): void {
     this.update({ notifications: on });
+  }
+
+  plainNoticesEnabled(): boolean {
+    return this.values.plainNotices;
+  }
+
+  setPlainNoticesEnabled(on: boolean): void {
+    this.update({ plainNotices: on });
   }
 
   updateCheckEnabled(): boolean {
@@ -296,6 +307,7 @@ function load(file: string): Values {
   try {
     const data = JSON.parse(readFileSync(file, 'utf8')) as {
       notifications?: unknown;
+      plainNotices?: unknown;
       updateCheck?: unknown;
       updateOnQuit?: unknown;
       settingsFiles?: unknown;
@@ -320,6 +332,7 @@ function load(file: string): Values {
     };
     return {
       notifications: data.notifications !== false,
+      plainNotices: data.plainNotices !== false,
       updateCheck: data.updateCheck !== false,
       updateOnQuit: data.updateOnQuit !== false,
       settingsFiles: storedFiles(data.settingsFiles),
@@ -343,7 +356,7 @@ function load(file: string): Values {
       remoteRegistrationsSeq: typeof data.remoteRegistrationsSeq === 'number' && Number.isSafeInteger(data.remoteRegistrationsSeq) && data.remoteRegistrationsSeq >= 0 ? data.remoteRegistrationsSeq : 0,
     };
   } catch {
-    return { notifications: true, updateCheck: true, updateOnQuit: true, settingsFiles: [], browserControl: true, browserHosts: [], credentialLinks: [], sessionsControl: true, sessionsStartConfirm: true, toolPermissions: {}, parentAskRules: false, checklistControl: true, walkthroughControl: true, terminalControl: true, autoCompactPercent: DEFAULT_AUTO_COMPACT_PERCENT, awayWaitMinutes: DEFAULT_AWAY_WAIT_MINUTES, usageLimitResume: true, prompts: {}, language: 'system', profilesMerged: false, remote: { ...DEFAULT_REMOTE_SETTINGS }, remoteRegistrationsSeq: 0 };
+    return { notifications: true, plainNotices: true, updateCheck: true, updateOnQuit: true, settingsFiles: [], browserControl: true, browserHosts: [], credentialLinks: [], sessionsControl: true, sessionsStartConfirm: true, toolPermissions: {}, parentAskRules: false, checklistControl: true, walkthroughControl: true, terminalControl: true, autoCompactPercent: DEFAULT_AUTO_COMPACT_PERCENT, awayWaitMinutes: DEFAULT_AWAY_WAIT_MINUTES, usageLimitResume: true, prompts: {}, language: 'system', profilesMerged: false, remote: { ...DEFAULT_REMOTE_SETTINGS }, remoteRegistrationsSeq: 0 };
   }
 }
 

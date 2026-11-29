@@ -1118,6 +1118,12 @@ function registerIpc(): void {
   });
   handle(IpcChannel.NotificationsGet, () => settings.notificationsEnabled());
   handle(IpcChannel.NotificationsSet, (_e, on: boolean) => settings.setNotificationsEnabled(on === true));
+  // 報告の無い完了の通知。スマホから変えたら、メニューバーのチェックも合わせる
+  handle(IpcChannel.NotificationsPlainGet, () => settings.plainNoticesEnabled());
+  handle(IpcChannel.NotificationsPlainSet, (_e, on: boolean) => {
+    settings.setPlainNoticesEnabled(on === true);
+    buildMenu();
+  });
   // Claude に送る文は、アプリ全体で 1 つ（どのプロファイルの画面から変えても、すべてのセッションに効く）。
   // 画面は変えた欄だけを送るので、今の保存の値に重ねる（既定の文と同じ欄は持たない）
   handle(IpcChannel.PromptsGet, () => settings.prompts());
@@ -1481,6 +1487,9 @@ function buildMenu(): void {
         label: app.name,
         submenu: [
           { role: 'about' },
+          { type: 'separator' },
+          // 報告（report_result）の無い完了の通知も出すか（Mac とスマホの通知の両方。スマホの引き出しからも変えられる）
+          { id: 'plainNotices', label: t('main.menu.plainNotices'), type: 'checkbox', checked: settings.plainNoticesEnabled(), click: (item) => setPlainNotices(item) },
           { type: 'separator' },
           { id: 'notifyUpdates', label: t('main.menu.notifyUpdates'), type: 'checkbox', checked: settings.updateCheckEnabled(), click: (item) => setUpdateCheck(item) },
           { id: 'updateOnQuit', label: t('main.menu.updateOnQuit'), type: 'checkbox', checked: settings.updateOnQuitEnabled(), click: (item) => setUpdateOnQuit(item) },
@@ -1895,6 +1904,14 @@ function setAutoCompactPercent(percent: number): void {
 // メニューの「利用枠で止まったら、戻ったときに自動で再開する」。オフにしたら、待っている再開の予約を取り消す（入れたままだと、
 // オフにしたのに再開する）。オンにしても、もう止まっているセッションには予約しない（次に止まったときから）。アプリ全体で 1 つ（どのプロファイルのセッションにも効く）。
 // 保存できなかったら、チェックを元に戻す
+function setPlainNotices(item: MenuItem): void {
+  try {
+    settings.setPlainNoticesEnabled(item.checked);
+  } catch {
+    item.checked = !item.checked;
+  }
+}
+
 function setUsageLimitResume(item: MenuItem): void {
   try {
     settings.setUsageLimitResumeEnabled(item.checked);

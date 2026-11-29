@@ -15,6 +15,7 @@ import { preparingLabel } from './worktree';
 import { AccountPanel } from '../account/AccountPanel';
 import { LogoutButton } from '../remote/LogoutButton';
 import { PushToggle } from '../remote/PushToggle';
+import { PlainNoticesToggle } from '../remote/PlainNoticesToggle';
 import { isRemoteMode } from '../remote/mode';
 import { keyList, keyRow } from '../layout/keyRow';
 
@@ -327,6 +328,7 @@ export const Sidebar = memo(function Sidebar({
       </div>
       <AccountPanel />
       {isRemoteMode() && <PushToggle />}
+      {isRemoteMode() && <PlainNoticesToggle />}
       {isRemoteMode() && <LogoutButton />}
     </nav>
   );

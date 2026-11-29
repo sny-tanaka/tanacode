@@ -195,6 +195,8 @@ export const IpcChannel = {
   PrefsChanged: 'prefs:changed',
   NotificationsGet: 'notifications:get',
   NotificationsSet: 'notifications:set',
+  NotificationsPlainGet: 'notifications:plain-get',
+  NotificationsPlainSet: 'notifications:plain-set',
   // tanacode が人の代わりに Claude に送る文（利用者が変えた欄。shared/prompts.ts）。読む・変えた欄を保存の値に重ねる /
   // メニューの「Claude に送る文…」から。文のダイアログを開かせる（main → 画面）
   PromptsGet: 'prompts:get',
@@ -855,6 +857,10 @@ export type TanacodeApi = {
   notifications: {
     get(): Promise<boolean>;
     set(on: boolean): Promise<void>;
+    // 報告（report_result）の無い完了の通知（「作業が完了しました」など）も出すか。Mac とスマホの通知の両方に効く。
+    // Mac はメニューバー、スマホは引き出しで切り替える
+    plain(): Promise<boolean>;
+    setPlain(on: boolean): Promise<void>;
   };
   // tanacode が人の代わりに Claude に送る文のうち、利用者が変えた欄（アプリ全体で 1 つ。無い欄は既定の文）。
   // update: 変えた欄だけ（null は既定に戻す）を、今の保存の値に重ねて保存し、保存したもの（既定の文と同じ欄・空の欄は外す）を返す。
@@ -1288,6 +1294,8 @@ export type IpcInvoke = {
   [IpcChannel.PrefsSync]: Api['prefs']['sync'];
   [IpcChannel.NotificationsGet]: Api['notifications']['get'];
   [IpcChannel.NotificationsSet]: Api['notifications']['set'];
+  [IpcChannel.NotificationsPlainGet]: Api['notifications']['plain'];
+  [IpcChannel.NotificationsPlainSet]: Api['notifications']['setPlain'];
   [IpcChannel.PromptsGet]: Api['prompts']['get'];
   [IpcChannel.PromptsUpdate]: Api['prompts']['update'];
   [IpcChannel.McpSettingsGet]: Api['mcpSettings']['get'];
