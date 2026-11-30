@@ -3,6 +3,7 @@ import { userEvent, within } from 'storybook/test';
 import type { TranslateResult } from '@shared/translate';
 import { mockApi } from '../../../../.storybook/mockApi';
 import { ChatRow } from './ChatRow';
+import { setRemoteMode } from '../remote/mode';
 
 const noop = () => {};
 
@@ -438,6 +439,16 @@ const readSentImages: Story['beforeEach'] = () =>
 export const 届いたファイル_画像: Story = {
   args: sentFiles(['/tmp/tl-icon/02-icons-big.png', '/tmp/tl-icon/10-battle-status.png', '/tmp/tl-icon/missing.png', '/x/docs/report.md'], '系統アイコンの見本'),
   beforeEach: readSentImages,
+};
+
+// スマホの画面（遠隔の接続）では、画像を勝手に取らず、押したときだけ取る（通信量を増やさない）。1 枚目を押すと絵が出る
+export const 届いたファイル_画像_スマホの画面: Story = {
+  args: sentFiles(['/tmp/tl-icon/02-icons-big.png', '/tmp/tl-icon/10-battle-status.png', '/x/docs/report.md'], '系統アイコンの見本'),
+  beforeEach: () => {
+    setRemoteMode(true);
+    mockApi({ 'workspace.readFile': () => Promise.resolve({ kind: 'image', url: samplePng() }) });
+    return () => setRemoteMode(false);
+  },
 };
 
 export const 届いたファイル_画像_長い名前: Story = {

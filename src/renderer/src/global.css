@@ -7911,6 +7911,14 @@ body.resizing-rows webview {
   font-size: 11px;
   cursor: default;
 }
+/* スマホの画面で、押すと画像を取りに行く札（まだ取っていない・取れなかった） */
+.chat-image.placeholder.load {
+  min-height: 44px;
+  padding: 8px 12px;
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
 /* 画像と、その下に添えるもの（Claude から届いた画像のファイル名）。名前は画像の幅に合わせて切る */
 .chat-image-with-footer {
   display: flex;

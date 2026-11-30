@@ -1091,6 +1091,8 @@
       "closeZoom": "Close image",
       "loading": "Loading image…",
       "unreadable": "Image (couldn't load)",
+      "tapToLoad": "Image (tap to load)",
+      "retry": "Couldn't load the image (tap to try again)",
       "zoom": "Click to enlarge"
     },
     "sentFiles": {

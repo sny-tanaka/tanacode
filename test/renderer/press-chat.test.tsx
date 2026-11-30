@@ -16,6 +16,7 @@ import type { WalkthroughToolTarget } from '@shared/walkthrough-tools';
 import './dom';
 import { key, pressTab, tabStops } from './keys';
 import { mockApi } from './mock-api';
+import { setRemoteMode } from '../../src/renderer/src/remote/mode';
 
 // チャットの行（発言・応答・思考・知らせ・ツールのカード・hooks・Todo）のボタンを押して、押した先に効くかを確かめる。
 // 開く先（ファイル・セッション・チェックリストのカード・ウォークスルー）を受け取る行は、描き直して先を変えた直後に押しても、新しい先に効くか
@@ -98,6 +99,58 @@ describe('会話の画像（ChatImages）', () => {
     render(<ChatRow {...rowProps({ kind: 'user', id: 'u2', text: '壊れた画像', images: ['img-missing'] })} />);
     expect(await screen.findByText('画像（読み込めません）')).toBeTruthy();
     expect(document.querySelector('button.chat-image')).toBeNull();
+  });
+});
+
+describe('Mac の画面の届いた画像', () => {
+  it('出たときに取る。取れなければ、押せない「読み込めません」の札にする', async () => {
+    cleanup();
+    api = mockApi({ 'workspace.readFile': (_id: never, path: never) => ((path as string).endsWith('ok.png') ? Promise.resolve({ kind: 'image', url: 'data:image/png;base64,ok' }) : Promise.reject(new Error('ENOENT'))) });
+    api.install();
+    const sent = tool({ id: 'toolu_send_mac', name: 'SendUserFile', target: '', sentFiles: { paths: ['/w/ok.png', '/w/gone.png'], caption: null } });
+    render(<ChatRow {...rowProps(sent, { sessionId: 's1' })} />);
+    expect(await screen.findByText('画像（読み込めません）')).toBeTruthy();
+    expect(document.querySelector('button.chat-image img')!.getAttribute('src')).toBe('data:image/png;base64,ok');
+    expect(screen.queryByRole('button', { name: '画像（押すと読み込む）' })).toBeNull();
+  });
+});
+
+describe('スマホの画面の画像（押したときだけ取る）', () => {
+  beforeEach(() => setRemoteMode(true));
+  afterEach(() => setRemoteMode(false));
+
+  it('会話の画像は、出ただけでは取らず、押したときに取る。取った画像は、描き直しても取り直さない', async () => {
+    const { unmount } = render(<ChatRow {...rowProps({ kind: 'user', id: 'u-lazy', text: '見てください', images: ['img-lazy'] })} />);
+    await act(async () => {});
+    expect(api.argsOf('sessions.image')).toEqual([]);
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '画像（押すと読み込む）' })));
+    expect(api.argsOf('sessions.image')).toEqual([['img-lazy']]);
+    expect(document.querySelector('button.chat-image img')!.getAttribute('src')).toBe('data:image/png;base64,img-lazy');
+    unmount();
+    render(<ChatRow {...rowProps({ kind: 'user', id: 'u-lazy', text: '見てください', images: ['img-lazy'] })} />);
+    expect(document.querySelector('button.chat-image img')).toBeTruthy();
+    expect(api.argsOf('sessions.image')).toEqual([['img-lazy']]);
+  });
+
+  it('届いた画像のファイルも押したときに取る。取れなかったら（つながりが切れたなど）、押してもう一度取れる', async () => {
+    let fail = true;
+    cleanup();
+    api = mockApi({
+      'workspace.readFile': () => (fail ? Promise.reject(new Error('disconnected')) : Promise.resolve({ kind: 'image', url: 'data:image/png;base64,sent' })),
+    });
+    api.install();
+    const sent = tool({ id: 'toolu_send_img', name: 'SendUserFile', target: '', sentFiles: { paths: ['/Users/me/shots/a.png'], caption: null } });
+    render(<ChatRow {...rowProps(sent, { sessionId: 's1' })} />);
+    await act(async () => {});
+    expect(api.argsOf('workspace.readFile')).toEqual([]);
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '画像（押すと読み込む）' })));
+    fail = false;
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '画像を読み込めませんでした（押すともう一度）' })));
+    expect(api.argsOf('workspace.readFile')).toEqual([
+      ['s1', '/Users/me/shots/a.png'],
+      ['s1', '/Users/me/shots/a.png'],
+    ]);
+    expect(document.querySelector('button.chat-image img')!.getAttribute('src')).toBe('data:image/png;base64,sent');
   });
 });
 
