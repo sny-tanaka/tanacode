@@ -60,11 +60,8 @@ export function SentFilesCard({ files, failed, onOpenFile, sessionId }: Props) {
           images={images.map((path) => ({
             key: `file:${path}`,
             // 中身は送ったあとで書き換わることがあるので、覚えておかずに、出すたびに読む
-            load: () =>
-              window.tanacode.workspace
-                .readFile(sessionId, path)
-                .then((content) => (content.kind === 'image' ? content.url : null))
-                .catch(() => null),
+            // 取れなかったとき（つながりが切れたなど）は失敗のまま返す（スマホの画面は、押して取り直せるようにする）
+            load: () => window.tanacode.workspace.readFile(sessionId, path).then((content) => (content.kind === 'image' ? content.url : null)),
             footer: fileButton(path),
           }))}
         />
