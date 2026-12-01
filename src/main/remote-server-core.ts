@@ -2,7 +2,7 @@ import { SERVICE_WORKER } from './remote-service-worker';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { promisify } from 'node:util';
-import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
+import { brotliCompress, constants as zlibConstants, gzip, gzipSync } from 'node:zlib';
 
 const brotliAsync = promisify(brotliCompress);
 const gzipAsync = promisify(gzip);
@@ -61,7 +61,8 @@ const AUTH_TIMEOUT_MS = 10 * 1000;
 // パスキーの登録・ログインを始めてから終えるまでの期限
 const CEREMONY_MS = 5 * 60 * 1000;
 
-type Client = { id: string; sessionId: string; socket: WebSocket; calls: number[]; closing: boolean };
+// gzip: 大きい伝文を、1 通ずつ gzip で縮めて送ってよいか（スマホの画面が、あいさつで受けられると言ったとき）
+type Client = { id: string; sessionId: string; socket: WebSocket; calls: number[]; closing: boolean; gzip: boolean };
 type Ticket = { sessionId: string; until: number };
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -83,6 +84,16 @@ function cookieOf(req: IncomingMessage, name: string): string | null {
 // main の返事・知らせを、遠隔の接続に送れる JSON にする（Uint8Array は { "$bytes": "<base64>" }）
 export function encodeForClient(value: unknown): string {
   return JSON.stringify(value, (_key, v: unknown) => (v instanceof Uint8Array ? { $bytes: Buffer.from(v).toString('base64') } : v));
+}
+
+// これより大きい伝文（セッションの一覧・チャットのスナップショット・ターミナルの写しなど）は、1 通ずつ gzip で縮めて、バイナリで送る。
+// WebSocket の圧縮（permessage-deflate）と違って、伝文ごとに別に縮める（窓をほかの伝文と分け合わない）ので、ほかの伝文の秘密の大きさを
+// 推し量る足場にならない（Issue #464 の「通信量」で決めたこと）。JSON は 5 分の 1 ほどになる
+export const GZIP_MIN_BYTES = 16 * 1024;
+
+// 送る形にする。gzip を受ける接続には、大きいものを縮めたバイナリにする
+export function packForClient(text: string, gzip: boolean): string | Buffer {
+  return gzip && text.length >= GZIP_MIN_BYTES ? gzipSync(Buffer.from(text)) : text;
 }
 
 // 認証の前の画面の CSP（スクリプト・スタイル・アイコンは同じ origin のファイルだけ。外へはつながない）
@@ -170,7 +181,7 @@ export class RemoteServerCore {
         } catch {
           text = encodeForClient({ id: message.id, ok: false, error: 'the result could not be sent' });
         }
-        this.deliver(client, text);
+        this.deliver(client, packForClient(text, client.gzip));
         break;
       }
       case 'event': {
@@ -181,9 +192,13 @@ export class RemoteServerCore {
         } catch {
           return;
         }
+        // 縮めるのは 1 回だけ（同じ知らせを、gzip を受けるどの接続にも送る）
+        let packed: string | Buffer | null = null;
         for (const id of message.clientIds) {
           const client = this.clients.get(id);
-          if (client) this.deliver(client, text);
+          if (!client) continue;
+          if (client.gzip) this.deliver(client, (packed ??= packForClient(text, true)));
+          else this.deliver(client, text);
         }
         break;
       }
@@ -208,7 +223,7 @@ export class RemoteServerCore {
   }
 
   // 接続に送る。送りきれずにたまった量が上限を超えていたら、送らずに切る
-  private deliver(client: Client, text: string): void {
+  private deliver(client: Client, text: string | Buffer): void {
     if (client.closing) return;
     if (client.socket.bufferedAmount > MAX_BUFFERED_BYTES) {
       client.closing = true;
@@ -644,7 +659,7 @@ export class RemoteServerCore {
     if (!session || !this.alive(session)) return null;
     // 同時に握手した接続も、上限で数え直す
     if (this.clients.size >= MAX_CLIENTS) return null;
-    const client: Client = { id: randomBytes(16).toString('base64url'), sessionId, socket: ws, calls: [], closing: false };
+    const client: Client = { id: randomBytes(16).toString('base64url'), sessionId, socket: ws, calls: [], closing: false, gzip: (message as { gzip?: unknown }).gzip === true };
     this.clients.set(client.id, client);
     this.post({ type: 'connected', clientId: client.id, sessionId, ticket });
     // 握手の返事に、このセッションに許したプロファイルと画面の言語を添える（スマホの画面は、最初の頼みの前にプロファイルを決める）

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import type { RemoteSession, ServerMessage } from '@shared/remote-protocol';
-import { CUT_CALLS_PER_10S, IDLE_MS, MAX_CALLS_PER_10S, MAX_TICKETS_PER_SESSION, RemoteServerCore, SESSION_COOKIE, TICKET_MS } from '../src/main/remote-server-core';
+import { CUT_CALLS_PER_10S, GZIP_MIN_BYTES, IDLE_MS, MAX_CALLS_PER_10S, MAX_TICKETS_PER_SESSION, RemoteServerCore, SESSION_COOKIE, TICKET_MS } from '../src/main/remote-server-core';
 
 // 遠隔サーバーの中身（src/main/remote-server-core.ts）を、本物の HTTP・WebSocket で動かす（127.0.0.1 の空いたポート）
 
@@ -113,21 +113,26 @@ async function ticket(port: number): Promise<string> {
 }
 
 // WebSocket でつなぐ。開けなければ opened: false
-function open(port: number, headers: Record<string, string>): Promise<{ ws: WebSocket; opened: boolean; messages: unknown[]; closed: Promise<number> }> {
+// 縮めた伝文（バイナリ）は gzip を戻して読む。binary に、どれがバイナリで届いたかを控える
+function open(port: number, headers: Record<string, string>): Promise<{ ws: WebSocket; opened: boolean; messages: unknown[]; binary: boolean[]; closed: Promise<number> }> {
   return new Promise((resolve) => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers });
     const messages: unknown[] = [];
+    const binary: boolean[] = [];
     const closed = new Promise<number>((done) => ws.on('close', (code) => done(code)));
-    ws.on('message', (data) => messages.push(JSON.parse(data.toString())));
-    ws.on('open', () => resolve({ ws, opened: true, messages, closed }));
-    ws.on('error', () => resolve({ ws, opened: false, messages, closed }));
+    ws.on('message', (data, isBinary) => {
+      binary.push(isBinary);
+      messages.push(JSON.parse(isBinary ? gunzipSync(data as Buffer).toString() : data.toString()));
+    });
+    ws.on('open', () => resolve({ ws, opened: true, messages, binary, closed }));
+    ws.on('error', () => resolve({ ws, opened: false, messages, binary, closed }));
   });
 }
 
-async function connect(port: number) {
+async function connect(port: number, hello: Record<string, unknown> = {}) {
   const value = await ticket(port);
   const client = await open(port, { host: HOST, origin: ORIGIN, cookie });
-  client.ws.send(JSON.stringify({ type: 'hello', ticket: value }));
+  client.ws.send(JSON.stringify({ type: 'hello', ticket: value, ...hello }));
   await waitFor(() => (client.messages.length > 0 ? true : undefined));
   return client;
 }
@@ -601,6 +606,22 @@ describe('WebSocket の口', () => {
     core.handle({ type: 'session-remove', sessionId: 's1' });
     expect(await client.closed).toBe(4001);
     await waitFor(() => posted.find((m) => m.type === 'disconnected'));
+  });
+
+  it('あいさつで縮めたものを受けると言った接続には、大きい返事・知らせを 1 通ずつ gzip で縮めてバイナリで送る。小さいもの・言っていない接続には、そのまま送る', async () => {
+    const { port, core, posted } = await start();
+    const zipped = await connect(port, { gzip: true });
+    const plain = await connect(port);
+    const ids = posted.filter((m) => m.type === 'connected').map((m) => (m.type === 'connected' ? m.clientId : ''));
+    const big = 'あ'.repeat(GZIP_MIN_BYTES);
+    core.handle({ type: 'result', id: 1, clientId: ids[0], ok: true, value: big });
+    core.handle({ type: 'result', id: 2, clientId: ids[0], ok: true, value: 'small' });
+    core.handle({ type: 'event', clientIds: ids, channel: 'sessions:changed', payload: big, profileId: 'default' });
+    await waitFor(() => (zipped.messages.length >= 4 && plain.messages.length >= 2 ? true : undefined));
+    expect(zipped.messages.slice(1)).toEqual([{ id: 1, ok: true, value: big }, { id: 2, ok: true, value: 'small' }, { event: 'sessions:changed', profileId: 'default', payload: big }]);
+    expect(zipped.binary).toEqual([false, true, false, true]);
+    expect(plain.messages[1]).toEqual({ event: 'sessions:changed', profileId: 'default', payload: big });
+    expect(plain.binary).toEqual([false, false]);
   });
 
   it('使わない時間は、人の操作の印（active: true）のある頼みでだけ数え直す。印は main にも渡す', async () => {

@@ -63,7 +63,15 @@ export type RemoteTransportOptions = {
   fetch?: typeof fetch;
   WebSocket?: typeof WebSocket;
   now?: () => number;
+  // gzip で縮めた伝文を戻す（無ければ、ブラウザの DecompressionStream。それも無ければ、縮めたものを受けないと Mac に伝える）
+  gunzip?: ((data: ArrayBuffer) => Promise<string>) | null;
 };
+
+// ブラウザの DecompressionStream で gzip を戻す（Safari 16.4 から）
+const browserGunzip =
+  typeof DecompressionStream === 'undefined'
+    ? null
+    : (data: ArrayBuffer) => new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
 
 const encode = (value: unknown): unknown =>
   value instanceof Uint8Array ? { $bytes: toBase64(value) } : Array.isArray(value) ? value.map(encode) : value;
@@ -108,11 +116,16 @@ export class RemoteTransport {
   private readonly fetchImpl: typeof fetch;
   private readonly Socket: typeof WebSocket;
   private readonly now: () => number;
+  private readonly gunzip: ((data: ArrayBuffer) => Promise<string>) | null;
+  // 届いた伝文を、届いた順に読む（縮めたものを戻すのを待つ間に、あとの伝文を先に読まない）。待っているものが無ければ、すぐ読む
+  private reading: Promise<void> = Promise.resolve();
+  private unpacking = 0;
 
   constructor(private readonly options: RemoteTransportOptions) {
     this.fetchImpl = options.fetch ?? ((...args) => fetch(...args));
     this.Socket = options.WebSocket ?? WebSocket;
     this.now = options.now ?? Date.now;
+    this.gunzip = options.gunzip === undefined ? browserGunzip : options.gunzip;
   }
 
   // 人が押した・打ったことを覚える（そのあと少しの間の頼みに、人の操作の印を付ける）
@@ -330,11 +343,28 @@ export class RemoteTransport {
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     const socket = new this.Socket(url.toString());
     this.socket = socket;
-    socket.onopen = () => socket.send(JSON.stringify({ type: 'hello', ticket }));
+    socket.binaryType = 'arraybuffer';
+    // 大きい伝文を縮めて送ってよいと伝える（戻せるときだけ）
+    socket.onopen = () => socket.send(JSON.stringify({ type: 'hello', ticket, ...(this.gunzip ? { gzip: true } : {}) }));
     socket.onmessage = (event) => {
-      const text = String(event.data);
-      addTraffic(text.length);
-      this.received(text);
+      const data: unknown = event.data;
+      if (typeof data === 'string') {
+        addTraffic(data.length);
+        if (this.unpacking === 0) this.received(data);
+        else this.reading = this.reading.then(() => this.received(data));
+        return;
+      }
+      // 縮めた伝文（バイナリ）。数えるのは届いた大きさ
+      const bytes = data as ArrayBuffer;
+      addTraffic(bytes.byteLength);
+      const gunzip = this.gunzip;
+      const text = gunzip ? gunzip(bytes).catch(() => null) : Promise.resolve(null);
+      this.unpacking += 1;
+      this.reading = this.reading.then(async () => {
+        const plain = await text;
+        this.unpacking -= 1;
+        if (plain !== null && this.socket === socket) this.received(plain);
+      });
     };
     socket.onclose = () => {
       if (this.socket !== socket) return;
