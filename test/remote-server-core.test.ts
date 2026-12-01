@@ -228,7 +228,7 @@ describe('HTTP の口', () => {
     expect((await send(port, 'GET', '/app/', { host: HOST, cookie })).status).toBe(404);
   });
 
-  it('Service Worker（/app/sw.js）は、セッションの Cookie があるときだけ、キャッシュさせずに配る。HEAD は中身を返さない', async () => {
+  it('Service Worker（/app/sw.js）は、セッションの Cookie があるときだけ、キャッシュさせずに、同じ origin へのつなぎだけを許して配る。HEAD は中身を返さない', async () => {
     const { port } = await start();
     expect((await send(port, 'GET', '/app/sw.js', { host: HOST })).status).toBe(401);
     const sw = await send(port, 'GET', '/app/sw.js', { host: HOST, cookie });
@@ -236,7 +236,8 @@ describe('HTTP の口', () => {
     expect(sw.headers['cache-control']).toBe('no-store');
     expect(sw.headers['content-type']).toBe('text/javascript; charset=utf-8');
     expect(sw.body).toContain("addEventListener('push'");
-    expect(sw.body).not.toContain("addEventListener('fetch'");
+    // 画面のファイルを取るつなぎだけを許す（動きは test/remote-service-worker.test.ts）
+    expect(sw.headers['content-security-policy']).toBe("default-src 'none'; connect-src 'self'");
     expect((await send(port, 'HEAD', '/app/sw.js', { host: HOST, cookie })).body).toBe('');
   });
 

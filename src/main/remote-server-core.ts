@@ -368,9 +368,10 @@ export class RemoteServerCore {
       }
       return this.reply(res, 401, { error: 'unauthorized' });
     }
-    // Service Worker（通知に要る最小限。キャッシュさせない。/app/ の下だけを受け持つ）
+    // Service Worker（通知と、画面のファイルを端末に取っておく。このスクリプトはキャッシュさせない。/app/ の下だけを受け持つ）。
+    // 画面のファイルと完全性の一覧を取るので、同じ origin へのつなぎだけを許す
     if (path === '/app/sw.js') {
-      res.writeHead(200, { ...BASE_HEADERS, 'content-type': 'text/javascript; charset=utf-8', 'content-security-policy': "default-src 'none'" });
+      res.writeHead(200, { ...BASE_HEADERS, 'content-type': 'text/javascript; charset=utf-8', 'content-security-policy': "default-src 'none'; connect-src 'self'" });
       res.end(req.method === 'HEAD' ? undefined : SERVICE_WORKER);
       return;
     }
