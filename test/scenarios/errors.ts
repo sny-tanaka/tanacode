@@ -309,7 +309,8 @@ export function checkToolErrors(events: ChatEvent[], cwd: string): void {
   let at = 0;
   for (const event of expected) {
     const found = events.findIndex((e, i) => i >= at && expect.objectContaining(event).asymmetricMatch(e));
-    // 見つからなければ、届いた hooks の出来事も出す（ときどき Stop の hooks が失敗として届く。次に落ちたときに原因を読むため）
+    // 見つからなければ、届いた hooks の出来事も出す（次に落ちたときに原因を読むため。Stop の hooks が届く前に確かめて落ちたことがあり、
+    // 呼ぶ側で、Stop の hooks が届くまで待つようにした）
     expect(found, `${JSON.stringify(event)}\n届いた hooks: ${JSON.stringify(events.filter((e) => e.type === 'hook'))}`).not.toBe(-1);
     at = found + 1;
   }
