@@ -13,7 +13,7 @@ import { errorMessage } from '../errorMessage';
 import { ArrowDownIcon, CloseIcon, ExportIcon, IconButton, MonitorIcon, MoreIcon, ParentIcon, ReloadIcon, type IconComponent } from '../icons';
 import { useMobileLayout } from '../mobile/useMobileLayout';
 import { ContextMenu } from '../explorer/ContextMenu';
-import { formatComments, type ReviewComment } from '../review/LineComments';
+import { formatComments, type ReviewComment } from '../review/comments';
 import { ExportDialog } from '../export/ExportDialog';
 import { ContextMeter } from '../knowledge/ContextMeter';
 import { contextUsage } from '../knowledge/useSessionKnowledge';

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { BranchChanges, FileChange, FileContent, GitEntry, NewSessionOptions, SessionSummary, WorkspaceInfo } from '@shared/ipc';
 import { listRecentFolders } from '@shared/recent-folders';
 import type { Checklist } from '@shared/checklist';
@@ -15,13 +15,12 @@ import { closeSettingsFilesDialog, useSettingsFilesDialogOpen } from './chat/set
 import { ProfilesDialog } from './account/ProfilesDialog';
 import { closeProfilesDialog, useProfilesDialog } from './account/profiles';
 import { useSessionSubagents } from './chat/useSessionSubagents';
-import { EditorPane, type EditorHandle, type OpenFile, type RevealRequest } from './editor/EditorPane';
+import type { EditorHandle, OpenFile, RevealRequest } from './editor/EditorPane';
+import { DiffPane, EditorPane, useLanguageLabel } from './editor/LazyEditor';
 import { EMPTY_EDITOR, type EditorState, withEditor, withFile, withOpenFile } from './editor/openFiles';
 import { saveForLeaving, UnsavedDialog } from './editor/UnsavedDialog';
-import { languageFor, languageLabel } from './editor/monaco';
 import { Explorer, type ExplorerFileOps } from './explorer/Explorer';
 import type { ReviewComment } from './review/LineComments';
-import { DiffPane } from './scm/DiffPane';
 import { branchPaths, ScmPanel } from './scm/ScmPanel';
 import { useScmView, type ScmView } from './scm/scmView';
 import { gitMarks, useFileRevision, useGitState } from './scm/useGitState';
@@ -1090,6 +1089,13 @@ export function App() {
   // スマホの配置（Issue #464。スマホの画面で、幅が狭いときだけ）。上の帯のボタンでセッションの引き出しを開き、下のタブで選んだセッションの中を切り替える
   const mobile = useMobileLayout();
   const [mobileTab, setMobileTab] = useState<MobileTab>('chat');
+  // スマホの配置では、エディタ（Monaco）を、エディタのタブを開くかファイルを開くまで描かない（読み込まない）。
+  // 開いた直後に読み込むと、Monaco を読み解く処理がチャットを描く処理とぶつかり、出るのが遅れた。一度描いたら、そのまま残す
+  const [editorWanted, setEditorWanted] = useState(false);
+  const needEditor = !mobile || mobileTab === 'editor' || editor.files.length > 0;
+  useEffect(() => {
+    if (needEditor) setEditorWanted(true);
+  }, [needEditor]);
   const [sessionDrawer, setSessionDrawer] = useState(false);
   // ほかのセッションの答え待ち（質問・許可の確認・ブラウザでの頼み）。アーカイブしたものは数えない
   const waitingOthers = (sessions ?? []).filter((s) => s.attention !== null && !s.archived && s.id !== selectedId);
@@ -1135,7 +1141,7 @@ export function App() {
     if (diffView?.source === 'preview') setMobileTab('browser');
     else if (mobileTab === 'panel' && (diffView || editor.activePath)) setMobileTab('editor');
   }, [mobile, mobileTab, openedInCenter, diffView, editor.activePath]);
-  const language = activeFile?.content.kind === 'text' ? languageLabel(languageFor(activeFile.path)) : null;
+  const language = useLanguageLabel(activeFile?.content.kind === 'text' ? activeFile.path : null);
   // worktree のフォルダができるのを待っている間、フォルダを読むパネル（エクスプローラー・ソース管理・検索）の代わりに出す
   const folderWaitNote = folderWaitLabel ? (
     <div className="scm-empty">
@@ -1456,6 +1462,7 @@ export function App() {
             <CardView session={selected} sessions={sessions ?? NO_SESSIONS} lists={checklists} view={diffView} onClose={() => setDiffView(null)} />
           )}
           {viewId && cwd && diffView && diffView.source !== 'task' && diffView.source !== 'preview' && diffView.source !== 'card' && (
+            <Suspense fallback={null}>
             <DiffView
               sessionId={viewId}
               cwd={cwd}
@@ -1471,10 +1478,14 @@ export function App() {
               walkthrough={walkInDiff ? walkControls : null}
               onAsk={walk ? askRange : undefined}
             />
+            </Suspense>
           )}
           {editorHost ? (
             // 差分を見ている間もエディタは残しておく（未保存の変更やスクロール位置を保つ）
             <div className="editor-host" hidden={!!diffView}>
+            {/* エディタは使うときに読み込む（LazyEditor）。読み込むまでは空 */}
+            {(needEditor || editorWanted) && (
+            <Suspense fallback={null}>
             <EditorPane
               key={editorHost.cwd}
               handle={editorRef}
@@ -1497,6 +1508,8 @@ export function App() {
               walkthrough={walkInDiff ? null : walkControls}
               onAsk={walk ? askRange : undefined}
             />
+            </Suspense>
+            )}
             </div>
           ) : composing ? (
             <div className="empty-state">
