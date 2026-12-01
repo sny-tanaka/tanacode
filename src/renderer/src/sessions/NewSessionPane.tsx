@@ -15,7 +15,7 @@ import { RemoteControlToggle } from '../chat/RemoteControlToggle';
 import { EFFORTS, modeChoices, refreshTitle, useModelCatalog } from '../chat/sessionOptions';
 import { SettingsFileSelect, useSettingsFiles } from '../chat/settingsFiles';
 import { BranchIcon, ChevronDownIcon, CloseIcon, DefaultBranchIcon, FolderIcon, IconButton, ReloadIcon } from '../icons';
-import { formatComments, type ReviewComment } from '../review/LineComments';
+import { formatComments, type ReviewComment } from '../review/comments';
 import { isRemoteMode } from '../remote/mode';
 
 // 最後に選んだ設定ファイル・モデル・エフォート・モード・Remote Control・worktree（このマシンだけの好みなので localStorage に置く）

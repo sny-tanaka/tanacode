@@ -219,8 +219,9 @@ export class ShellTerminals {
     return this.snapshot();
   }
 
-  // 今のターミナルを開いた順に、画面を描き直すための文字列と一緒に返す（知らせるかどうかの印は変えない。スマホの画面が読むとき）
-  snapshot(): ShellSnapshot[] {
+  // 今のターミナルを開いた順に、画面を描き直すための文字列と一緒に返す（知らせるかどうかの印は変えない。スマホの画面が読むとき）。
+  // scrollback: 画面の上に、さかのぼって読める行を何行まで入れるか（無ければ全部。スマホには短くして送る）
+  snapshot(scrollback?: number): ShellSnapshot[] {
     const snapshots: ShellSnapshot[] = [];
     for (const [id, s] of [...this.shells]) {
       // 止めている途中のもの（kill したが、まだ終わっていない）は渡さない（終わったら控えも捨てるので、タブに出さない）。
@@ -228,7 +229,7 @@ export class ShellTerminals {
       if (s.killed || s.hidden) continue;
       let screen: string;
       try {
-        screen = screenOf(s);
+        screen = screenOf(s, scrollback);
       } catch {
         // 描き直す文字列を作れなかったものは、画面に出せないので、見えないまま動かし続けないよう止める（画面の側で書き直せなかったときと同じ）
         this.kill(id);
@@ -406,8 +407,8 @@ export class ShellTerminals {
 }
 
 // 控えの画面を描き直すための文字列（控えの画面と、まだ書き終えていない出力をつないだもの）。作れなければ投げる
-function screenOf(s: Shell): string {
-  return s.serializer.serialize() + s.unparsed.join('');
+function screenOf(s: Shell, scrollback?: number): string {
+  return s.serializer.serialize(scrollback === undefined ? undefined : { scrollback }) + s.unparsed.join('');
 }
 
 function foregroundOf(proc: pty.IPty): string | null {

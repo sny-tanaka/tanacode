@@ -30,9 +30,13 @@ class FakeSocket {
   reply(value: unknown) {
     this.onmessage?.({ data: JSON.stringify(value) });
   }
+  // gzip で縮めたバイナリの伝文
+  replyBinary(data: ArrayBuffer) {
+    this.onmessage?.({ data } as never);
+  }
 }
 
-function setup(status: { begin?: number; ticket?: number } = {}) {
+function setup(status: { begin?: number; ticket?: number } = {}, gunzip: ((data: ArrayBuffer) => Promise<string>) | null = null) {
   FakeSocket.all = [];
   const clock = { now: 1000 };
   const calls: { path: string; body: unknown }[] = [];
@@ -45,7 +49,7 @@ function setup(status: { begin?: number; ticket?: number } = {}) {
   const signedOut = vi.fn();
   const connection = vi.fn();
   const reconnected = vi.fn();
-  const transport = new RemoteTransport({ onSignedOut: signedOut, onConnection: connection, onReconnected: reconnected, fetch: fetch as never, WebSocket: FakeSocket as never, now: () => clock.now });
+  const transport = new RemoteTransport({ onSignedOut: signedOut, onConnection: connection, onReconnected: reconnected, fetch: fetch as never, WebSocket: FakeSocket as never, now: () => clock.now, gunzip });
   return { transport, calls, signedOut, connection, reconnected, clock, socket: () => FakeSocket.all.at(-1)! };
 }
 
@@ -394,6 +398,30 @@ describe('RemoteTransport', () => {
     t.socket().reply(chat([{ id: 'p', kind: 'text', from: 3, add: '小麦' }]));
     t.socket().reply(chat([{ id: 'p', kind: 'text', from: 9, add: 'x' }]));
     expect(partials).toEqual([[{ id: 'p', kind: 'text', text: 'パンは' }], [{ id: 'p', kind: 'text', text: 'パンは小麦' }], undefined]);
+    t.transport.stop();
+  });
+
+  it('縮めたものを戻せるなら、あいさつで伝える。縮めた伝文（バイナリ）は戻して読み、戻すのを待つ間に届いた伝文は、そのあとに読む（順を崩さない）', async () => {
+    let release: () => void = () => {};
+    const gunzip = (data: ArrayBuffer) => new Promise<string>((resolve) => (release = () => resolve(new TextDecoder().decode(data))));
+    const t = setup({}, gunzip);
+    void t.transport.start();
+    t.transport.useProfile('p1');
+    const api = t.transport.api(() => '', () => 'ja');
+    const seen: unknown[] = [];
+    api.subscribe(IpcChannel.UsageChanged, (value) => seen.push(value));
+    await vi.waitFor(() => expect(t.socket().sent).toEqual([{ type: 'hello', ticket: 't2', gzip: true }]));
+    t.socket().reply({ type: 'ready', profileIds: ['p1'], language: 'ja' });
+    // 作り物の「縮めた」伝文は、文字をそのままバイト列にしたもの
+    t.socket().replyBinary(new TextEncoder().encode(JSON.stringify({ event: IpcChannel.UsageChanged, payload: 'first' })).buffer as ArrayBuffer);
+    t.socket().reply({ event: IpcChannel.UsageChanged, payload: 'second' });
+    await flush();
+    expect(seen).toEqual([]);
+    release();
+    await vi.waitFor(() => expect(seen).toEqual(['first', 'second']));
+    // 待っているものが無くなったら、文字の伝文はすぐ読む
+    t.socket().reply({ event: IpcChannel.UsageChanged, payload: 'third' });
+    expect(seen).toEqual(['first', 'second', 'third']);
     t.transport.stop();
   });
 });

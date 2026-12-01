@@ -6,7 +6,7 @@ import type { Plugin } from 'vite';
 import license from 'rollup-plugin-license';
 import { backgroundElectron } from './scripts/background-electron';
 import { isAllowedDependency, thirdPartyNotices } from './scripts/third-party-notices';
-import { addIntegrity } from './scripts/remote-integrity';
+import { addIntegrity, addManifestMeta, assetManifest } from './scripts/remote-integrity';
 
 // TANACODE_SOURCEMAP=1 でビルドすると、ソースマップ（.map）も書き出す。E2E のカバレッジを src の行に戻すのに使う
 // （npm run coverage:e2e。.map はアプリには入れない）
@@ -42,11 +42,20 @@ const remoteIntegrity: Plugin = {
     handler(_options, bundle) {
       const html = bundle['remote.html'];
       if (!html || html.type !== 'asset') return;
-      html.source = addIntegrity(String(html.source), (file) => {
+      const contentOf = (file: string) => {
         const item = bundle[file];
         if (!item) return null;
         return item.type === 'chunk' ? item.code : item.source;
-      });
+      };
+      // 画面のファイルの完全性の一覧を書き出し、入口の HTML にその名前とハッシュを入れる（スマホの Service Worker が、合うものだけを取っておく）
+      const files: Record<string, string | Uint8Array> = {};
+      for (const name of Object.keys(bundle)) {
+        const content = contentOf(name);
+        if (content !== null) files[name] = content;
+      }
+      const manifest = assetManifest(files);
+      this.emitFile({ type: 'asset', fileName: manifest.fileName, source: manifest.source });
+      html.source = addManifestMeta(addIntegrity(String(html.source), contentOf), manifest.fileName, manifest.integrity);
     },
   },
 };

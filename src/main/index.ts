@@ -118,6 +118,8 @@ let confirmingQuit = false;
 // アプリ内プレビューの webview が使うセッション（renderer の PreviewPane の PARTITION と同じ名前）。
 // 足したプロファイルは、ログイン（Cookie）が混ざらないよう別のものにする（webview を付けるときに main が差し替える）
 const PREVIEW_PARTITION = 'persist:tanacode-preview';
+// スマホに送るターミナルの写しに入れる、さかのぼって読める行の数（Mac の画面は 3000 行まで持つ）
+const REMOTE_SHELL_SCROLLBACK = 300;
 const previewPartition = (id: string) => (id === DEFAULT_PROFILE_ID ? PREVIEW_PARTITION : `${PREVIEW_PARTITION}-${id}`);
 // 足したプロファイルの画面（アプリ自身）のセッション。localStorage などを分ける（既定のプロファイルは defaultSession）
 const appPartition = (id: string) => `persist:tanacode-profile-${id}`;
@@ -1161,7 +1163,8 @@ function registerIpc(): void {
     P(e).shells.createShared(id, P(e).cwdOf(id), cols, rows, e.kind === 'remote' ? e.clientId : 'mac'),
   );
   // スマホの画面は、今の画面を読むだけ（Mac の画面の「引き継いだ」印には触らない）
-  handle(IpcChannel.ShellAttach, (e) => (e.kind === 'remote' ? P(e).shells.snapshot() : P(e).shells.attach()));
+  // スマホには、さかのぼれる行を短くした写しを送る（ターミナルごとに大きく、受け取って書くあいだスマホの画面が止まるため）
+  handle(IpcChannel.ShellAttach, (e) => (e.kind === 'remote' ? P(e).shells.snapshot(REMOTE_SHELL_SCROLLBACK) : P(e).shells.attach()));
   listen(IpcChannel.ShellWrite, (e, id: string, data: string) => P(e).shells.write(id, data));
   listen(IpcChannel.ShellResize, (e, id: string, cols: number, rows: number) => P(e).shells.resize(id, cols, rows));
   listen(IpcChannel.ShellKill, (e, id: string) => P(e).shells.kill(id));

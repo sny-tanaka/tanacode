@@ -311,6 +311,19 @@ describe('ShellTerminals', () => {
 
     // 写しを取るだけ（スマホの画面）では、知らせを止めたままにする（Mac の画面が引き継ぐまで）
     expect(shells.snapshot().map((s) => s.id)).toContain(shell.id);
+    // さかのぼれる行の数を渡すと、画面の上にはその行数までしか入れない（スマホには短くして送る）
+    await typeAndWait(shell.id, 'for i in $(seq 1 30); do echo line-$i; done; echo done-$((5+5))\r');
+    const linesOf = async (screen: string) => {
+      const term = new Terminal({ cols: 40, rows: 12, scrollback: 1000, allowProposedApi: true });
+      await new Promise<void>((resolve) => term.write(screen, resolve));
+      const count = term.buffer.active.length;
+      term.dispose();
+      return count;
+    };
+    const full = shells.snapshot().find((s) => s.id === shell.id)!.screen;
+    const short = shells.snapshot(3).find((s) => s.id === shell.id)!.screen;
+    expect(await linesOf(full)).toBeGreaterThan(30);
+    expect(await linesOf(short)).toBeLessThanOrEqual(12 + 3);
     await typeAndWait(shell.id, 'echo still-$((4+1))\r');
     expect(data.get(shell.id)).toBe(forwarded);
 

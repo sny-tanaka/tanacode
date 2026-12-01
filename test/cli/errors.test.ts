@@ -212,7 +212,16 @@ describe(`Claude Code ${version} の失敗と中断`, () => {
     run.newSession();
     await run.untilState('起動', (state) => state === 'idle', 30_000);
     await begin(TOOLS_PROMPT, { clear: false });
-    await untilDone('ツールの確認の返事', () => events().some((e) => e.type === 'assistant-text' && e.text === TOOLS_REPLY) && events().some((e) => e.type === 'turn-end'), 60_000);
+    // Stop の hooks の行（会話ログから）は、ターンの終わり（result から）より遅れて届くことがあるので、それも待つ
+    // （待たずに確かめると、まだ届いていない Stop の hooks が無いとして落ちた。CI で実測）
+    await untilDone(
+      'ツールの確認の返事',
+      () =>
+        events().some((e) => e.type === 'assistant-text' && e.text === TOOLS_REPLY) &&
+        events().some((e) => e.type === 'turn-end') &&
+        events().some((e) => e.type === 'hook' && e.run.event === 'Stop'),
+      60_000,
+    );
     checkToolErrors(events(), run.cwd);
     expect(readFileSync(join(run.cwd, NOTES), 'utf8')).toBe(NOTES_AFTER);
   });

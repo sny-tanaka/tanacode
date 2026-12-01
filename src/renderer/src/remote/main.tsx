@@ -78,7 +78,15 @@ void transport.start().then(async (ready) => {
   };
   document.addEventListener('visibilitychange', reportVisible);
   reportVisible();
-  // 通知に要る Service Worker（画面のファイルはキャッシュさせない）
+  // Service Worker（通知と、画面のファイルを端末に取っておく）。入口の HTML にある完全性の一覧の名前とハッシュを知らせる
+  // （Service Worker は、一覧と合う画面のファイルだけを取っておき、次からはそれを使う。remote-service-worker.ts）
   void navigator.serviceWorker?.register('/app/sw.js', { scope: '/app/' }).catch(() => {});
+  const assets = document.querySelector('meta[name="tanacode-assets"]')?.getAttribute('content');
+  if (assets) {
+    const tell = () => void navigator.serviceWorker?.ready.then((registration) => registration.active?.postMessage({ type: 'tanacode:assets', content: assets }));
+    tell();
+    // tanacode を更新した直後は、新しい Service Worker に入れ替わる前の古いものが知らせを受けることがあるので、入れ替わったら知らせ直す
+    navigator.serviceWorker?.addEventListener('controllerchange', tell);
+  }
   createRoot(document.getElementById('root')!).render(<App />);
 });
