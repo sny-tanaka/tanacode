@@ -210,9 +210,39 @@ describe('スマホの画面: ターミナルのパネル（TerminalPanel）', (
     expect(api.argsOf('shell.resize')).toEqual([]);
   });
 
-  it('読み直しの返事が届く前に隠したら、書かない', async () => {
+  it('見えないうちは、引き継ぐ頼み（ターミナルの写し）を出さない。初めて見たときに 1 回だけ頼み、タブを出す', async () => {
     const view = render(panel(false));
+    await flush();
+    expect(api.argsOf('shell.attach')).toEqual([]);
+    expect(screen.queryAllByRole('tab')).toHaveLength(0);
+    view.rerender(panel(true));
     await waitFor(() => expect(screen.queryAllByRole('tab')).toHaveLength(1));
+    expect(api.argsOf('shell.attach')).toHaveLength(1);
+    // 2 回目からは、見え始めたときに今の画面を読み直す
+    view.rerender(panel(false));
+    view.rerender(panel(true));
+    await flush();
+    expect(api.argsOf('shell.attach')).toHaveLength(2);
+  });
+
+  it('引き継いだターミナルは、見せるタブのものだけを xterm にする。ほかのタブに移ったら、そのときに控えた写しから作る', async () => {
+    const snap = (owner: string, id: string, screen: string): ShellSnapshot => ({ owner, id, name: 'zsh', title: null, task: false, exitCode: null, cols: 80, rows: 24, screen });
+    shells = [snap('s1', 'a1', 'A1 の画面'), snap('s1', 'a2', 'A2 の画面'), snap('s2', 'b1', 'B1 の画面')];
+    render(panel(true));
+    await waitFor(() => expect(screen.queryAllByRole('tab')).toHaveLength(2));
+    // 見ているセッションの、選んでいるタブだけ（ほかのタブ・ほかのセッションのターミナルは、まだ作らない）
+    expect(xterm.FakeTerminal.all.map((t) => t.written)).toEqual([['A1 の画面']]);
+    // 作っていない間に届いた出力は、写しのあとに書く
+    act(() => api.emit('shell.onData', { id: 'a2', data: '後の出力' }));
+    fireEvent.click(screen.getAllByRole('tab')[1]);
+    await flush();
+    expect(xterm.FakeTerminal.all.map((t) => t.written)).toEqual([['A1 の画面'], ['A2 の画面', '後の出力']]);
+  });
+
+  it('読み直しの返事が届く前に隠したら、書かない', async () => {
+    const view = render(panel(true));
+    await waitFor(() => expect(screen.queryAllByRole('tab')).toHaveLength(1));
+    view.rerender(panel(false));
     let resolve: (value: ShellSnapshot[]) => void = () => {};
     api = mockApi({ 'shell.attach': () => new Promise((r) => (resolve = r)) });
     api.install();

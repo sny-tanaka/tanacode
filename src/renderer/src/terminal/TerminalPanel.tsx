@@ -91,6 +91,12 @@ export const TerminalPanel = memo(function TerminalPanel({ sessionId, waiting = 
   const [attached, setAttached] = useState(false);
   // 引き継ぐ前に終わったと知らせが来たもの（引き継ぐ返事より先に届くことがある）。id → 終了コード。引き継いだあとは控えない（null）
   const exitedEarly = useRef<Map<string, number> | null>(new Map());
+  // 引き継ぐ頼みを出したか（スマホの画面は、ターミナルのタブを初めて見たときに出す）
+  const attachStarted = useRef(false);
+  // スマホの画面で、まだ xterm にしていないターミナルの写し（id → 持ち主・大きさ・画面）。見せるときに xterm にする。
+  // xterm は作ると、隠していても 1 回描こうとして、そのたびにページ全体の配置を計算し直させる（チャットが長いと 1 回 0.3 秒ほど）。
+  // 並行して動くターミナルが多いと、全部を作るだけで数秒〜数十秒止まったので、見るものだけを作る
+  const deferred = useRef(new Map<string, { owner: string; cols: number; rows: number; screen: string; task: boolean }>());
   // 次に開くシェルで実行するコマンド（チャットのコードブロックの「実行」）
   const queued = useRef<{ owner: string; command: string } | null>(null);
 
@@ -193,6 +199,12 @@ export const TerminalPanel = memo(function TerminalPanel({ sessionId, waiting = 
           if (!alive) return;
           for (const s of list ?? []) {
             const x = xterms.current.get(s.id);
+            const waiting = deferred.current.get(s.id);
+            // まだ xterm にしていないものは、控えた写しを今のものに替える（見せるときに、今の画面から描く）
+            if (!x && waiting) {
+              deferred.current.set(s.id, { ...waiting, cols: s.cols, rows: s.rows, screen: s.screen });
+              pending.current.delete(s.id);
+            }
             if (!x) continue;
             x.term.reset();
             x.term.resize(s.cols, s.rows);
@@ -200,7 +212,8 @@ export const TerminalPanel = memo(function TerminalPanel({ sessionId, waiting = 
           }
         })
         .catch(() => {});
-    redraw();
+    // 初めて見たときは、引き継ぐ頼み（上）が今の画面を書くので、ここでは頼まない（同じ写しを 2 回受け取らない）
+    if (attachStarted.current) redraw();
     // つなぎ直したとき（切れていた間の出力は届いていない）も、今の画面を読み直す
     const offResync = onRemoteResync(redraw);
     return () => {
@@ -221,7 +234,8 @@ export const TerminalPanel = memo(function TerminalPanel({ sessionId, waiting = 
         return;
       }
       const x = xterms.current.get(id);
-      if (!x) exitedEarly.current?.set(id, exitCode);
+      if (!x && !deferred.current.has(id)) exitedEarly.current?.set(id, exitCode);
+      deferred.current.delete(id);
       // exit を打って閉じた（xterm にフォーカスがあった）ときは、移った先のタブへフォーカスを移す
       if (x?.element.contains(document.activeElement)) focusRequested.current = true;
       x?.term.dispose();
@@ -254,6 +268,22 @@ export const TerminalPanel = memo(function TerminalPanel({ sessionId, waiting = 
       for (const x of xterms.current.values()) if (!x.element.hidden) fitLocal(x);
     });
     observer.observe(hostRef.current!);
+    return () => {
+      offExit();
+      offOpened();
+      observer.disconnect();
+    };
+  }, []);
+
+  // main で動いているターミナルを引き継ぐ。Mac の画面は開いたときに。スマホの画面は、ターミナルのタブを初めて見たときに
+  // （写しは、さかのぼれる行を含めてターミナルごとに大きく、受け取って xterm に書くあいだ画面が止まる。開いた直後に頼むと、
+  // 並行して動くターミナルが多いと、チャットが出るまで長く待たされた。iPhone くらいの遅さで、10 本・1 本 3000 行で 29 秒止まった）
+  const [wantAttach, setWantAttach] = useState(() => !isRemoteMode());
+  useEffect(() => {
+    if (open && visible) setWantAttach(true);
+  }, [open, visible]);
+  useEffect(() => {
+    if (!wantAttach) return;
     // 画面を読み込み直したとき（⌘R）、main で動き続けているターミナルを引き継ぐ。xterm を前と同じ大きさにして、今の画面を書き、
     // 返事より先に届いた出力（main が画面を控えたあとのもの）をそのあとに書く。返事より先に終わったシェルは出さない
     let alive = true;
@@ -264,20 +294,26 @@ export const TerminalPanel = memo(function TerminalPanel({ sessionId, waiting = 
       const restored: Record<string, ShellTab[]> = {};
       try {
         for (const s of list) {
-          if (xterms.current.has(s.id)) continue;
+          if (xterms.current.has(s.id) || deferred.current.has(s.id)) continue;
           const earlyExit = early.get(s.id);
           if (earlyExit !== undefined && !s.task) continue;
           const exitCode = earlyExit ?? s.exitCode;
           let x: Xterm | null = null;
           try {
-            x = makeXterm();
-            x.term.resize(s.cols, s.rows);
-            x.term.write(s.screen);
-            attachXterm(s.id, x);
-            if (s.task) {
-              taskIds.current.add(s.id);
+            if (isRemoteMode()) {
+              // スマホの画面は、見せるときに xterm にする（下の「表示するシェルだけを出す」）
+              deferred.current.set(s.id, { owner: s.owner, cols: s.cols, rows: s.rows, screen: s.screen, task: s.task });
+              if (s.task) taskIds.current.add(s.id);
             } else {
-              followTitle(s.owner, s.id, x.term);
+              x = makeXterm();
+              x.term.resize(s.cols, s.rows);
+              x.term.write(s.screen);
+              attachXterm(s.id, x);
+              if (s.task) {
+                taskIds.current.add(s.id);
+              } else {
+                followTitle(s.owner, s.id, x.term);
+              }
             }
             (restored[s.owner] ??= []).push({ id: s.id, name: s.name, title: s.title, ...(s.task ? { task: true } : {}), ...(exitCode !== null ? { exitCode } : {}) });
           } catch {
@@ -307,13 +343,11 @@ export const TerminalPanel = memo(function TerminalPanel({ sessionId, waiting = 
     attach()
       .catch(attach)
       .then(restore, () => restore([]));
+    attachStarted.current = true;
     return () => {
       alive = false;
-      offExit();
-      offOpened();
-      observer.disconnect();
     };
-  }, []);
+  }, [wantAttach]);
 
   const newShell = useCallback(async (owner: string) => {
     if (creating.current) return;
@@ -438,6 +472,16 @@ export const TerminalPanel = memo(function TerminalPanel({ sessionId, waiting = 
   const shownId = useRef<string | null>(null);
   useEffect(() => {
     const inTerminal = !!panelRef.current?.contains(document.activeElement);
+    // スマホの画面で、まだ xterm にしていないターミナルを見せるときは、ここで xterm にして、控えた写しを書く
+    const waiting = open && activeId ? deferred.current.get(activeId) : undefined;
+    if (activeId && waiting) {
+      deferred.current.delete(activeId);
+      const made = makeXterm();
+      made.term.resize(waiting.cols, waiting.rows);
+      made.term.write(waiting.screen);
+      attachXterm(activeId, made);
+      if (!waiting.task) followTitle(waiting.owner, activeId, made.term);
+    }
     for (const [id, x] of xterms.current) x.element.hidden = !open || id !== activeId;
     const x = open && activeId ? xterms.current.get(activeId) : undefined;
     if (!x) {
@@ -449,7 +493,7 @@ export const TerminalPanel = memo(function TerminalPanel({ sessionId, waiting = 
     focusRequested.current = false;
     shownId.current = activeId;
     setHasSelection(x.term.hasSelection());
-  }, [open, activeId, height]);
+  }, [open, activeId, height, makeXterm, attachXterm, followTitle]);
 
   // ショートカット（layout/shortcuts.ts）。ターミナルにフォーカスがあるとき、⌃Tab・⌃⇧Tab でタブを順に送る
   // （選んだシェルには、上で xterm にフォーカスを移す）。⌘W では、ターミナルのタブを閉じない（エディタ・ブラウザのタブも閉じない）

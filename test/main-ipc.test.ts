@@ -256,8 +256,8 @@ describe('そのまま渡す受け口', () => {
   const REMOTE_OWN = new Set<string>([IpcChannel.SessionsFocus, IpcChannel.ShellAttach, IpcChannel.ShellCreate]);
   const isSame = (channel: string) => REMOTE_CHANNELS[channel as RemoteChannel].use === 'same' && !REMOTE_OWN.has(channel);
 
-  it('遠隔の接続ごとに持つもの: ShellAttach は今の画面の写しだけを返し、SessionsFocus は新しい応答の印だけを外す（Mac の画面の分は変えない）', async () => {
-    await expect(invokeRemote(DEFAULT_PROFILE_ID, IpcChannel.ShellAttach)).resolves.toEqual(call('shells.snapshot'));
+  it('遠隔の接続ごとに持つもの: ShellAttach は今の画面の写しだけを、さかのぼれる行を 300 行にして返し、SessionsFocus は新しい応答の印だけを外す（Mac の画面の分は変えない）', async () => {
+    await expect(invokeRemote(DEFAULT_PROFILE_ID, IpcChannel.ShellAttach)).resolves.toEqual(call('shells.snapshot', 300));
     expect(the('ShellTerminals').attach.mock.calls).toEqual([]);
     await invokeRemote(DEFAULT_PROFILE_ID, IpcChannel.SessionsFocus, 's1');
     await invokeRemote(DEFAULT_PROFILE_ID, IpcChannel.SessionsFocus, null);
