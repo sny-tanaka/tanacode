@@ -1124,6 +1124,15 @@ export function App() {
     },
     [showPreview],
   );
+  // チャットのファイルのパスを押したら、エディタのタブへ移る（開いたことが分かるように）。
+  // 下の、開いたものに合わせて移る決まりでは、チャットのタブからは移らない（Claude が開いたもので、読んでいるチャットから離さないため）。人が押したときだけ移す
+  const openFromChat = useCallback(
+    (absPath: string, line?: number) => {
+      openAbsolute(absPath, line);
+      if (mobile) changeMobileTab('editor');
+    },
+    [openAbsolute, mobile, changeMobileTab],
+  );
   // パネルからファイルや差分を開いたら、エディタのタブへ移る。ブラウザを開いたら（パネル・エディタのタブを見ている間に、Claude が開いたときも）、
   // ブラウザのタブへ移る。ブラウザのタブで、ブラウザを閉じたらエディタのタブへ移る
   const openedInCenter = `${diffView?.source ?? ''}:${editor.activePath ?? ''}`;
@@ -1233,7 +1242,7 @@ export function App() {
             onShowContext={showContext}
             onShowShell={showShell}
             onToggleTerminal={toggleTerminalMode}
-            onOpenFile={openAbsolute}
+            onOpenFile={openFromChat}
             onResume={openSelected}
             onUnarchive={openSelected}
             onSend={sendToSelected}

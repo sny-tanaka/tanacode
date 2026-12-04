@@ -67,8 +67,8 @@ const S2: SessionSummary = { ...base, id: 's2', title: '米の話', attention: '
 const S3: SessionSummary = { ...base, id: 's3', title: '塩の話', cwd: '/elsewhere', running: false, state: 'idle' };
 
 let api: ReturnType<typeof mockApi>;
-beforeEach(() => {
-  api = mockApi({
+// どのテストでも返す値（テストごとに上書きできる）
+const responses = (): Parameters<typeof mockApi>[0] => ({
     'sessions.list': () => Promise.resolve([S1, S2, S3]),
     'workspace.addRecentFolder': (_id: string, folder: string) => Promise.resolve([folder]),
     'sessions.snapshot': () => Promise.resolve({ sessionId: 's1', fromSeq: 0, events: [] }),
@@ -86,7 +86,9 @@ beforeEach(() => {
     'tasks.bash': () => Promise.resolve([]),
     'checklist.get': () => Promise.resolve([]),
     'checklist.unread': () => Promise.resolve({}),
-  });
+});
+beforeEach(() => {
+  api = mockApi(responses());
   api.install();
   vi.stubGlobal('__APP_VERSION__', '1.0.0');
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
@@ -254,5 +256,31 @@ describe('スマホの画面の配置（App）', () => {
     await flush();
     expect(app().dataset.mobileTab).toBe('chat');
     expect(app().dataset.sessionDrawer).toBeUndefined();
+  });
+
+  it('チャットのファイルのパスを押したら、エディタで開き、エディタのタブへ移る（開いたことが分かるように）', async () => {
+    api = mockApi({
+      ...responses(),
+      'sessions.snapshot': () => Promise.resolve({ sessionId: 's1', fromSeq: 0, events: [{ type: 'assistant-text', id: 'a1', text: '`src/app.ts:3` を直しました' }] }),
+      // チャットのパスは、Mac にあると分かったものだけをリンクにする
+      'workspace.resolveFiles': (_id: string, paths: string[]) => Promise.resolve(paths.map((path) => (path === 'src/app.ts' ? '/repo/src/app.ts' : null))),
+      'workspace.readFile': () => Promise.resolve({ kind: 'text', text: 'const a = 1;' }),
+    });
+    api.install();
+    render(<App />);
+    await flush();
+    fireEvent.click(screen.getByRole('button', { name: 'セッション一覧' }));
+    fireEvent.click(screen.getAllByText('パンの話')[0]);
+    await flush();
+    expect(app().dataset.mobileTab).toBe('chat');
+    const link = await vi.waitFor(() => {
+      const found = document.querySelector<HTMLElement>('.chat-list a.file-link');
+      if (!found) throw new Error('パスのリンクがまだ無い');
+      return found;
+    });
+    fireEvent.click(link);
+    await flush();
+    expect(api.argsOf('workspace.readFile')).toContainEqual(['s1', 'src/app.ts']);
+    expect(app().dataset.mobileTab).toBe('editor');
   });
 });
