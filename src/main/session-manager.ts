@@ -28,7 +28,7 @@ import type { UsageLimitStop } from '@shared/usage-limit';
 import type { TurnActivity } from '@shared/checklist-reminder';
 import { CHECKLIST_MCP_SERVER } from '@shared/checklist-tools';
 import { AWAY_DENIED_MARK, awayPermissionDenied, awayQuestionDeclined, DEFAULT_AWAY_WAIT_MINUTES, type AwayChangedBy } from '@shared/away-mode';
-import { modeWithin, parentMessageText, parseParentMessage, type SessionState } from '@shared/session-tools';
+import { modeWithin, parentMessageText, parseParentMessage, sessionDepth, MAX_SESSION_DEPTH, type SessionState } from '@shared/session-tools';
 import { INSTRUCTIONS_FILE, PARENT_INSTRUCTIONS_FILE, parentRoleText, parseParentRole } from '@shared/project-instructions';
 import type {
   ArchiveOptions,
@@ -340,6 +340,8 @@ type Runtime = {
   turnLimit: UsageLimitStop | null;
   // 今のターンの result が、利用枠に当たって終わったと言っている（api_error が usage_limit_reached。会話ログの行が間に合わないときの補い）
   limitResult: boolean;
+  // 最後に終わったターンの result（tanacode のワークフローが、agent() の結果として読む。lastResult）。起動し直すと消える
+  lastResult: TurnResult | null;
   // 今のターンで届いた、利用枠を断られた知らせ（rate_limit_event の status が rejected）。会話ログの行が無いときの、枠が戻る時刻の補い
   rejectedLimit: UsageLimitStop | null;
   // 今のターンで、モデルが応答した（合成でない応答が届いた）。利用枠で止まったあとに作業が進んだかを見分ける（応答の前に中断したターンは数えない）
@@ -617,6 +619,7 @@ export class SessionManager {
           effort: r.effort ?? null,
           settingsFile: r.settingsFile ?? null,
           ...(r.agent ? { agent: r.agent } : {}),
+          ...(r.workflowRun ? { workflowRun: r.workflowRun } : {}),
           remoteControl: this.wantsRemote(r),
           autoCompact: r.autoCompact !== false,
           ...(r.away && !r.parentId ? { away: true } : {}),
@@ -720,6 +723,9 @@ export class SessionManager {
       effort: options.effort,
       settingsFile: options.settingsFile,
       ...(options.agent ? { agent: options.agent } : {}),
+      ...(options.jsonSchema ? { jsonSchema: options.jsonSchema } : {}),
+      ...(options.agentsOverride ? { agentsOverride: options.agentsOverride } : {}),
+      ...(options.workflowRun ? { workflowRun: options.workflowRun } : {}),
       remoteControl: options.remoteControl,
       worktree,
       ...(parentId ? { parentId } : {}),
@@ -742,6 +748,25 @@ export class SessionManager {
       .all()
       .filter((r) => r.parentId === id)
       .map((r) => r.id);
+  }
+
+  // 子孫のセッション（子と孫。アーカイブしたものも）の ID。親子が輪になっていても止まる
+  descendantsOf(id: string): string[] {
+    const found: string[] = [];
+    const seen = new Set([id]);
+    for (let queue = [id]; queue.length > 0; ) {
+      const next: string[] = [];
+      for (const parent of queue) {
+        for (const child of this.childrenOf(parent)) {
+          if (seen.has(child)) continue;
+          seen.add(child);
+          found.push(child);
+          next.push(child);
+        }
+      }
+      queue = next;
+    }
+    return found;
   }
 
   // 既存の会話（アプリの外で作られたもの）を取り込んで再開する
@@ -1083,6 +1108,11 @@ export class SessionManager {
       rt.unread = false;
       this.emitSessions();
     }
+  }
+
+  // 最後に終わったターンの result（tanacode のワークフローの agent() の結果）。動いていない・まだターンが終わっていなければ null
+  lastResult(id: string): TurnResult | null {
+    return this.runtimes.get(id)?.lastResult ?? null;
   }
 
   // ツールで返す、今の状態（知らないセッションは null）。main が 1 つだけ持ち、画面にも一覧で渡す（設計書 7 節）
@@ -1879,6 +1909,11 @@ export class SessionManager {
     return file ? readAgentLog(file, record.cwd) : Promise.resolve([]);
   }
 
+  // tanacode が動かしたワークフロー（run_workflow）の様子を、そのセッションのワークフローの表示に出す
+  putTanacodeWorkflow(id: string, run: Omit<WorkflowRun, 'toolUseId'>, transcriptDir: string): void {
+    this.runtimes.get(id)?.workflows.putExternal(run, transcriptDir);
+  }
+
   workflows(id: string): WorkflowRun[] {
     return this.runtimes.get(id)?.workflows.all() ?? [];
   }
@@ -2636,8 +2671,10 @@ export class SessionManager {
     const walkthrough = adopted ? null : this.walkthroughMcp();
     const terminalLaunch = adopted ? null : this.terminalMcp();
     const instructions = adopted ? null : this.instructionsHook();
-    // 子セッションには、子を動かすツールを見せない（孫は作れない）。人のターミナルも、読むツールだけ（打てるのは、人が見ている親だけ）
-    const sessions = launch && record.parentId ? { ...launch, child: true } : launch;
+    // 深さに合うセッションのツールだけを見せる（孫には、子を動かすツールを見せない）。人のターミナルは、子には読むツールだけ（打てるのは、人が見ている親だけ）
+    // ワークフローの agent() のセッションは、深さによらず末端（子を作らせない。Claude Code の Workflow のエージェントと同じ）
+    const depth = record.workflowRun ? MAX_SESSION_DEPTH : sessionDepth(id, (s) => this.store.get(s)?.parentId);
+    const sessions = launch && depth > 0 ? { ...launch, depth } : launch;
     const terminal: TerminalMcpLaunch | null = terminalLaunch && record.parentId ? { ...terminalLaunch, child: true } : terminalLaunch;
     const registered = record.settingsFile;
     const settings = adopted
@@ -2756,6 +2793,7 @@ export class SessionManager {
         starterSeen: false,
         turnLimit: null,
         limitResult: false,
+        lastResult: null,
         rejectedLimit: null,
         turnAnswered: false,
         progress: null,
@@ -2907,6 +2945,8 @@ export class SessionManager {
         model: record.model ?? null,
         effort: record.effort ?? null,
         agent: record.agent ?? null,
+        jsonSchema: record.jsonSchema ?? null,
+        agentsOverride: record.agentsOverride ?? null,
         permissionMode,
         settings,
         statusFile: this.statusLines.fileFor(id),
@@ -3646,6 +3686,7 @@ export class SessionManager {
     if (past || !open) return;
     // 利用枠に当たって終わった。時刻は result に無いので、会話ログの行（turnLimit）か、断られた知らせ（rejectedLimit）から取る
     if (result.api_error === 'usage_limit_reached') rt.limitResult = true;
+    rt.lastResult = turnResultOf(result);
     // 発言の行を待たせていたフックは、ターンの終わりの前に出す（flushTurnEnd）。次のターンまで鍵を残さない
     rt.promptLine = null;
     // result の時点で、本体のツールの呼び出しはどれも結果が出ている。stream に結果が来なかったもの（中断など）も、フックの付け先の候補から外す
@@ -4648,4 +4689,18 @@ function toolResultText(content: unknown): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
   return content.map((part) => (part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string' ? (part as { text: string }).text : '')).join('\n');
+}
+
+// ターンの終わりの result の、ワークフローが使う部分。structuredOutput: --json-schema で起動したときの、検証に通った結果（無ければ undefined）/
+// text: 最後の応答の文 / error: 失敗で終わった（中断・上限・API の失敗）/ interrupted: 中断で終わった
+export type TurnResult = { structuredOutput: unknown; text: string | null; error: boolean; interrupted: boolean; subtype: ResultMessage['subtype'] };
+
+function turnResultOf(result: ResultMessage): TurnResult {
+  return {
+    structuredOutput: result.structured_output,
+    text: typeof result.result === 'string' ? result.result : null,
+    error: result.is_error,
+    interrupted: typeof result.terminal_reason === 'string' && result.terminal_reason.startsWith('aborted'),
+    subtype: result.subtype,
+  };
 }

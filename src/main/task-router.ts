@@ -29,6 +29,8 @@ export class TaskRouter {
   private readonly shellCalls = new Map<string, { tool: 'Bash' | 'Monitor'; input: Record<string, unknown> }>();
   // TaskStop の tool_use ID（結果の行が来たら捨てる）。止めたことは結果の行で知る（Monitor は止めても完了通知が届かない。2.1.319）
   private readonly taskStopIds = new Set<string>();
+  // tanacode の run_workflow の tool_use ID（結果の run_id と結ぶ）
+  private readonly runWorkflowIds = new Set<string>();
 
   constructor(private readonly targets: Targets) {}
 
@@ -60,6 +62,11 @@ export class TaskRouter {
       }
       if (block.type === 'tool_use' && (block.name === 'Bash' || block.name === 'Monitor') && block.id && block.input) {
         this.shellCalls.set(block.id, { tool: block.name, input: block.input });
+      }
+      if (block.type === 'tool_use' && block.name === RUN_WORKFLOW_TOOL && block.id) this.runWorkflowIds.add(block.id);
+      if (block.type === 'tool_result' && block.tool_use_id && this.runWorkflowIds.delete(block.tool_use_id) && !block.is_error) {
+        const runId = runIdOf(resultText(block.content));
+        if (runId) workflows.linkExternal(block.tool_use_id, runId);
       }
       if (block.type === 'tool_use' && block.name === 'TaskStop' && block.id) this.taskStopIds.add(block.id);
       if (block.type === 'tool_result' && block.tool_use_id && this.taskStopIds.delete(block.tool_use_id) && !block.is_error) {
@@ -203,4 +210,18 @@ function resultText(content: unknown): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
   return content.map((b: { text?: unknown }) => (typeof b.text === 'string' ? b.text : '')).join('\n');
+}
+
+// tanacode の run_workflow（tanacode-sessions の MCP のツール）
+export const RUN_WORKFLOW_TOOL = 'mcp__tanacode-sessions__run_workflow';
+
+// run_workflow の結果（JSON）の run_id
+function runIdOf(text: string | null): string | null {
+  if (!text) return null;
+  try {
+    const id = (JSON.parse(text) as { run_id?: unknown }).run_id;
+    return typeof id === 'string' && id ? id : null;
+  } catch {
+    return null;
+  }
 }

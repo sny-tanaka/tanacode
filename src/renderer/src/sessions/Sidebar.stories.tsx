@@ -162,6 +162,7 @@ export const ロック中: Story = { args: { locked: true } };
 
 // 親子のセッション。親の Claude が start_session で起動した子は、親の下にぶら下げて出す（子同士は新しい順）。
 // 取りまとめの親は離席モード中（タイトルの右に印）。子には離席モードが無い。
+// 子が動かす孫（「API の実装」の下の「実装の見直し」「型のチェック」）は、子の下にもう 1 段字下げして出す。
 // 親の行の右のボタンで畳む・開く。畳んでいる間は子の数を出し、子が人を待っていれば黄色、作業中なら Claude の色にする。
 // 親をアーカイブ済みにした子（「古い取りまとめの残り」）と、親を一覧から削除した子（「親のいない子」）は、いちばん上の段に出す
 const FAMILY: SessionSummary[] = [
@@ -178,13 +179,16 @@ const FAMILY: SessionSummary[] = [
     worktree: { name: 'tc-1003-c3d4', branch: 'worktree-tc-1003-c3d4', root: '/Users/me/work/tanacode', preparing: null },
   }),
   session(23, 'テストの追加', '/Users/me/work/tanacode', { parentId: 's20', unread: true }),
+  // 孫: 「API の実装」の子が、さらに動かしている子（子の下にもう 1 段字下げして出す）
+  session(29, '実装の見直し', '/Users/me/work/tanacode/.claude/worktrees/tc-1003-a1b2', { parentId: 's21', running: true }),
+  session(30, '型のチェック', '/Users/me/work/tanacode/.claude/worktrees/tc-1003-a1b2', { parentId: 's21' }),
   session(24, 'README の更新', '/Users/me/work/tanacode'),
   session(25, '古い取りまとめの残り', '/Users/me/work/cafe-menu', { parentId: 's27' }),
   session(26, '親のいない子', '/Users/me/work/cafe-menu', { parentId: 'gone' }),
   session(27, '古い取りまとめ', '/Users/me/work/cafe-menu', { archived: true }),
   session(28, '古い取りまとめの調査', '/Users/me/work/cafe-menu', { archived: true, parentId: 's27' }),
 ];
-const familyStatus = (id: string): SessionStatus => (id === 's20' || id === 's21' ? 'running' : 'idle');
+const familyStatus = (id: string): SessionStatus => (id === 's20' || id === 's21' || id === 's29' ? 'running' : 'idle');
 
 // collapsed: 開いた時点で「検索機能の取りまとめ」の子を畳んでいるか（畳んだ状態は localStorage に保つので、開く前にそろえる）
 function Family({ collapsed }: { collapsed: boolean }) {

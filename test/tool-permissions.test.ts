@@ -9,7 +9,7 @@ import { setLanguage, t } from '@shared/i18n';
 import { mcpToolId } from '@shared/mcp-tools';
 import { sessionToolId } from '@shared/session-tools';
 import { terminalToolId } from '@shared/terminal-tools';
-import { changedToolPermissions, defaultToolPermission, hiddenFromChild, PERMISSION_SERVERS, permissionToolDefaults, toolDefaultRule, toolPermissionsOf } from '@shared/tool-permissions';
+import { changedToolPermissions, defaultToolPermission, hiddenFrom, PERMISSION_SERVERS, permissionToolDefaults, toolDefaultRule, toolPermissionsOf } from '@shared/tool-permissions';
 import { walkthroughToolId } from '@shared/walkthrough-tools';
 import { AppSettings } from '../src/main/app-settings';
 import { runGate } from '../src/main/browser-gate';
@@ -39,9 +39,9 @@ describe('既定', () => {
     expect(permissionToolDefaults().size).toBe(PERMISSION_SERVERS.reduce((n, s) => n + s.def.tools.length, 0));
   });
 
-  it('既定: 毎回確認はターミナルに打つ・再起動・セッションを始める・開く（許す先の外）・JavaScript の実行とファイルの添付（localhost 以外）・PR に載せるだけ。ほかは常に許可', () => {
+  it('既定: 毎回確認はターミナルに打つ・再起動・セッションを始める・ワークフローを動かす・開く（許す先の外）・JavaScript の実行とファイルの添付（localhost 以外）・PR に載せるだけ。ほかは常に許可', () => {
     const asks = [...permissionToolDefaults()].filter(([, p]) => p === 'ask').map(([id]) => id).sort();
-    expect(asks).toEqual([browserToolId('evaluate'), browserToolId('navigate'), browserToolId('upload_file'), sessionToolId('restart_app'), sessionToolId('start_session'), terminalToolId('type_in_terminal'), walkthroughToolId('post_walkthrough')].sort());
+    expect(asks).toEqual([browserToolId('evaluate'), browserToolId('navigate'), browserToolId('upload_file'), sessionToolId('restart_app'), sessionToolId('run_workflow'), sessionToolId('start_session'), terminalToolId('type_in_terminal'), walkthroughToolId('post_walkthrough')].sort());
     expect(ruleOf(browserToolId('screenshot'))).toEqual({ rule: 'allowed', permission: 'allow' });
     expect(ruleOf(browserToolId('ask_user_to_act'))).toEqual({ rule: 'allowed', permission: 'allow' });
     expect(ruleOf(sessionToolId('send_message'))).toEqual({ rule: 'allowed', permission: 'allow' });
@@ -60,10 +60,12 @@ describe('既定', () => {
   it('子セッションに出さないツールが分かる', () => {
     const [browser, sessions, , , terminal] = PERMISSION_SERVERS;
     const tool = (server: (typeof PERMISSION_SERVERS)[number], name: string) => server.def.tools.find((t) => t.name === name)!;
-    expect(hiddenFromChild(sessions!, tool(sessions!, 'start_session'))).toBe(true);
-    expect(hiddenFromChild(sessions!, tool(sessions!, 'schedule_wakeup'))).toBe(false);
-    expect(hiddenFromChild(terminal!, tool(terminal!, 'type_in_terminal'))).toBe(true);
-    expect(hiddenFromChild(browser!, tool(browser!, 'click'))).toBe(false);
+    // 子は孫を動かせるので、子を動かすツールは孫にだけ出さない。人への報告・アプリの操作は子にも出さない
+    expect(hiddenFrom(sessions!, tool(sessions!, 'start_session'))).toBe('grandchild');
+    expect(hiddenFrom(sessions!, tool(sessions!, 'restart_app'))).toBe('child');
+    expect(hiddenFrom(sessions!, tool(sessions!, 'schedule_wakeup'))).toBeNull();
+    expect(hiddenFrom(terminal!, tool(terminal!, 'type_in_terminal'))).toBe('child');
+    expect(hiddenFrom(browser!, tool(browser!, 'click'))).toBeNull();
   });
 
   it('保存の値は、知っているツールの ask・allow だけにする。既定と同じ値も持つ。印は既定から変えたものだけ', () => {

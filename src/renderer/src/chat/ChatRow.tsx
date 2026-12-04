@@ -200,7 +200,8 @@ export const ChatRow = memo(function ChatRow({
   if (item.sentFiles) {
     return <SentFilesCard files={item.sentFiles} failed={item.status === 'error'} onOpenFile={onOpenFile} sessionId={sessionId} />;
   }
-  if (item.name === 'Workflow') {
+  // Claude Code の Workflow と、tanacode の run_workflow（同じカードで、agent() ごとの様子を出す）
+  if (item.name === 'Workflow' || item.name === 'mcp__tanacode-sessions__run_workflow') {
     const run = workflows.get(item.id);
     return (
       <WorkflowCard

@@ -555,6 +555,9 @@
       "schedule_wakeup": "Schedule a Wake-up",
       "list_wakeups": "List Wake-ups",
       "cancel_wakeup": "Cancel a Wake-up",
+      "run_workflow": "Run a Workflow",
+      "get_workflow": "Get a Workflow",
+      "stop_workflow": "Stop a Workflow",
       "report_result": "Report the Result",
       "set_away_mode": "Away Mode",
       "get_app_update": "Check for a tanacode Update",
@@ -1263,6 +1266,7 @@
     "withDefault": "{label} (Default)",
     "choiceLabel": "Confirmation for {tool}",
     "childHidden": "Not given to child sessions",
+    "grandchildHidden": "Not given to grandchild sessions",
     "closeTip": "Close (Esc)",
     "desc": {
       "browser": {
@@ -1311,6 +1315,9 @@
         "schedule_wakeup": "Schedules a wake-up for itself to continue later",
         "list_wakeups": "Reads its scheduled wake-ups",
         "cancel_wakeup": "Cancels a scheduled wake-up",
+        "run_workflow": "Runs a workflow script, starting a child session for each agent() call",
+        "get_workflow": "Reads the progress and result of a workflow run",
+        "stop_workflow": "Stops a running workflow",
         "report_result": "Writes the report shown in the end-of-turn notification",
         "set_away_mode": "Turns away mode on or off",
         "get_app_update": "Checks whether a new version of tanacode is available",

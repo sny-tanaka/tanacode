@@ -9,7 +9,7 @@ import type { SessionStatus } from '../chat/chatState';
 import { needsAttention, scheduledOf } from '../chat/scheduled';
 import { useSettingsFiles } from '../chat/settingsFiles';
 import { AddIcon, ArchiveIcon, AwayIcon, ChecklistIcon, DisclosureIcon, IconButton, LockIcon, ScheduleIcon, TrashIcon, UnarchiveIcon, UnlockIcon, WorktreeIcon } from '../icons';
-import { liveChildrenOf } from './sessionTree';
+import { liveDescendantsOf } from './sessionTree';
 import { sessionName } from './sessionLinks';
 import { preparingLabel } from './worktree';
 import { AccountPanel } from '../account/AccountPanel';
@@ -145,14 +145,14 @@ export const Sidebar = memo(function Sidebar({
 
   const row = ({ session: s, depth, children, parent }: SessionTreeRow) => {
     const activity = activityOf(s, statusOf(s.id));
-    // 親と一緒にアーカイブされる子（アーカイブ済みの子は数えない）
-    const archivedWith = s.archived ? 0 : liveChildrenOf(sessions, s.id).length;
+    // 親と一緒にアーカイブされる子孫（アーカイブ済みのものは数えない）
+    const archivedWith = s.archived ? 0 : liveDescendantsOf(sessions, s.id).length;
     // 選んでいる子を畳んで隠している親（どこを見ているかが分かるよう、薄く色を付ける）
     const hidesSelected = collapsed.has(s.id) && children.some((c) => c.id === selectedId);
     return (
       <div
         key={s.id}
-        className={`session-row reveal-host${depth === 1 ? ' child' : ''}${s.id === selectedId ? ' active' : ''}${hidesSelected ? ' active-within' : ''}${s.archived ? ' archived' : ''}`}
+        className={`session-row reveal-host${depth > 0 ? ' child' : ''}${depth === 2 ? ' grandchild' : ''}${s.id === selectedId ? ' active' : ''}${hidesSelected ? ' active-within' : ''}${s.archived ? ' archived' : ''}`}
         onClick={() => onSelect(s.id)}
         {...keyRow}
         data-key-id={s.id}
@@ -212,7 +212,7 @@ export const Sidebar = memo(function Sidebar({
                 title={t('sessions.sidebar.worktreeTip', { name: s.worktree.name, branch: s.worktree.branch, root: s.worktree.root })}
               >
                 {/* 親の下の子は字下げで幅が狭いので、親と同じリポジトリなら元のフォルダの名前を省く（親の行に出ている） */}
-                {!(depth === 1 && parent && (parent.worktree?.root ?? parent.cwd) === s.worktree.root) && s.worktree.root.split('/').pop()}
+                {!(depth > 0 && parent && (parent.worktree?.root ?? parent.cwd) === s.worktree.root) && s.worktree.root.split('/').pop()}
                 <WorktreeIcon size={12} />
                 {s.worktree.name}
               </span>

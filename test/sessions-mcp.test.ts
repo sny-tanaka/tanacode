@@ -12,13 +12,18 @@ import type { AskQuestion, PermissionMode } from '../src/shared/screen';
 import type { SubagentRun } from '../src/shared/subagent';
 import type { BashTask } from '../src/shared/task';
 import type { WorkflowRun } from '../src/shared/workflow';
+import type { McpServerDef } from '../src/shared/mcp-tools';
+import type { TurnResult } from '../src/main/session-manager';
 import { autoHandoffText, handoffText, parseCompactMessage, resumeText, type AutoCompactTrigger, type CarriedMessage } from '../src/shared/optimized-compact';
 import type { CustomPrompts } from '../src/shared/prompts';
 import { outwardHost, outwardState } from '../src/main/outward-state';
 import {
   SESSIONS_MCP,
   SESSIONS_MCP_FOR_CHILD,
+  SESSIONS_MCP_FOR_LEAF,
   SESSION_REF_PATTERN,
+  sessionsMcpFor,
+  sessionDepth,
   allowedSessionToolIds,
   canSee,
   modeWithin,
@@ -79,7 +84,7 @@ describe('中継と起動の引数', () => {
     const list = await respond({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, deps);
     const tools = (list?.result as { tools: { name: string; annotations: { readOnlyHint: boolean } }[] }).tools;
     const readOnly = tools.filter((t) => t.annotations.readOnlyHint).map((t) => t.name);
-    expect(readOnly.sort()).toEqual(['get_app_update', 'get_session', 'get_session_diff', 'list_sessions', 'list_wakeups', 'read_session', 'wait_sessions']);
+    expect(readOnly.sort()).toEqual(['get_app_update', 'get_session', 'get_session_diff', 'get_workflow', 'list_sessions', 'list_wakeups', 'read_session', 'wait_sessions']);
     await respond({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'rm', arguments: {} } }, deps);
     expect(calls).toEqual([]);
   });
@@ -130,11 +135,26 @@ describe('中継と起動の引数', () => {
     expect(readFileSync(join(root, 'abc.permission.json'), 'utf8')).toBe('{"tool_name":"Bash"}');
   });
 
-  it('子セッションには、読むだけのツールと自分への予約だけを見せる（子は孫を作れず、指示できる子もいない。人に通知しないので、報告もしない）', () => {
-    const args = launchArgs({ ...base, sessions: { ...launch, child: true }, sessionId: 's2' });
-    const config = fileArg(args, '--mcp-config') as { mcpServers: Record<string, { env: Record<string, string> }> };
-    expect(config.mcpServers['tanacode-sessions'].env.TANACODE_SESSIONS_CHILD).toBe('1');
-    expect(SESSIONS_MCP_FOR_CHILD.tools.map((t) => t.name).sort()).toEqual([
+  it('sessionDepth: 親をたどった段の数。親子が輪になっていても止まる', () => {
+    const parents: Record<string, string | null> = { a: null, b: 'a', c: 'b', x: 'y', y: 'x' };
+    const parentOf = (id: string) => parents[id] ?? null;
+    expect([sessionDepth('a', parentOf), sessionDepth('b', parentOf), sessionDepth('c', parentOf)]).toEqual([0, 1, 2]);
+    expect(sessionDepth('x', parentOf)).toBe(1);
+  });
+
+  it('子セッションには孫を動かすツールまで、孫には読むだけのツールと自分への予約だけを見せる（人に通知しないので、報告・アプリの操作は無い）', () => {
+    const config = (depth: number) =>
+      fileArg(launchArgs({ ...base, sessions: { ...launch, depth }, sessionId: 's2' }), '--mcp-config') as { mcpServers: Record<string, { env: Record<string, string> }> };
+    expect(config(1).mcpServers['tanacode-sessions'].env.TANACODE_SESSIONS_DEPTH).toBe('1');
+    expect(config(2).mcpServers['tanacode-sessions'].env.TANACODE_SESSIONS_DEPTH).toBe('2');
+    expect(config(0).mcpServers['tanacode-sessions'].env.TANACODE_SESSIONS_DEPTH).toBeUndefined();
+    expect(sessionsMcpFor(0)).toBe(SESSIONS_MCP);
+    expect(sessionsMcpFor(1)).toBe(SESSIONS_MCP_FOR_CHILD);
+    expect(sessionsMcpFor(2)).toBe(SESSIONS_MCP_FOR_LEAF);
+    const names = (def: McpServerDef) => def.tools.map((t) => t.name);
+    expect(names(SESSIONS_MCP_FOR_CHILD)).toEqual(expect.arrayContaining(['start_session', 'send_message', 'wait_sessions', 'answer_permission', 'end_session']));
+    for (const name of ['report_result', 'set_away_mode', 'get_app_update', 'restart_app']) expect(names(SESSIONS_MCP_FOR_CHILD)).not.toContain(name);
+    expect(names(SESSIONS_MCP_FOR_LEAF).sort()).toEqual([
       'cancel_wakeup',
       'get_session',
       'get_session_diff',
@@ -143,10 +163,16 @@ describe('中継と起動の引数', () => {
       'read_session',
       'schedule_wakeup',
     ]);
-    expect(SESSIONS_MCP_FOR_CHILD.instructions).not.toContain('report_result');
-    expect(SESSIONS_MCP_FOR_CHILD.instructions).not.toContain('start_session');
-    expect(SESSIONS_MCP_FOR_CHILD.instructions).toContain('tanacode-parent-message');
-    expect(SESSIONS_MCP_FOR_CHILD.instructions).toContain('do not wait to be asked');
+    // 子には子を動かす説明を渡す（独立したセッションと報告の説明は渡さない）
+    expect(SESSIONS_MCP_FOR_CHILD.instructions).toContain('start_session');
+    expect(SESSIONS_MCP_FOR_CHILD.instructions).not.toContain('independent: true');
+    expect(SESSIONS_MCP.instructions).toContain('independent: true');
+    for (const def of [SESSIONS_MCP_FOR_CHILD, SESSIONS_MCP_FOR_LEAF]) {
+      expect(def.instructions).not.toContain('report_result');
+      expect(def.instructions).toContain('tanacode-parent-message');
+      expect(def.instructions).toContain('do not wait to be asked');
+    }
+    expect(SESSIONS_MCP_FOR_LEAF.instructions).not.toContain('start_session');
   });
 
   it('「MCP → セッションを始める前に許可を求める」は既定でオンで、保存される', () => {
@@ -332,6 +358,11 @@ class FakeHost implements SessionsHost {
 
   list = () => this.sessions;
   parentOf = (id: string) => this.sessions.find((s) => s.id === id)?.parentId ?? null;
+  // ワークフローの記録の置き場所（会話ログ）と、ターンの結果
+  transcripts = new Map<string, string>();
+  results = new Map<string, TurnResult>();
+  transcriptOf = (id: string) => this.transcripts.get(id) ?? null;
+  lastResult = (id: string) => this.results.get(id) ?? null;
   stateOf = (id: string) => this.states.get(id) ?? null;
   modeOf = (id: string) => this.modes.get(id) ?? null;
   currentModel = (id: string) => this.models.get(id) ?? null;
@@ -342,8 +373,10 @@ class FakeHost implements SessionsHost {
   conversation = async (id: string) => this.events.get(id) ?? [];
   create = (cwd: string, options: NewSessionOptions, parentId: string | null) => {
     this.created.push({ cwd, options, parentId, worktree: false });
-    this.add('99999999-0000-4000-8000-000000000009', cwd, { parentId, ...(options.agent ? { agent: options.agent } : {}) }, 'starting');
-    return '99999999-0000-4000-8000-000000000009';
+    // ワークフローのエージェントのセッションは、1 つずつ別の ID にする
+    const id = options.workflowRun ? `aaaaaaaa-0000-4000-8000-${String(this.created.length).padStart(12, '0')}` : '99999999-0000-4000-8000-000000000009';
+    this.add(id, cwd, { parentId, ...(options.agent ? { agent: options.agent } : {}), ...(options.workflowRun ? { workflowRun: options.workflowRun } : {}) }, 'starting');
+    return id;
   };
   createInWorktree = async (cwd: string, options: NewSessionOptions, parentId: string | null) => {
     this.created.push({ cwd, options, parentId, worktree: true });
@@ -575,8 +608,19 @@ describe('ツールの実行（SessionsControl）', () => {
     expect(textOf(await control.handle(PARENT, 'get_session', { session_id: '22222222' }))).toContain('More than one session');
   });
 
-  it('start_session: 子は孫を作れない。権限モードは親より強くできず、省くと親と同じ', async () => {
-    expect(textOf(await control.handle(CHILD, 'start_session', { prompt: 'x', worktree: false }))).toContain('A child session cannot start sessions');
+  it('start_session: 子は孫を作れる（独立したセッションは作れない）。孫は子を作れない', async () => {
+    host.modes.set(CHILD, 'acceptEdits');
+    expect(textOf(await control.handle(CHILD, 'start_session', { prompt: 'x', worktree: false, independent: true }))).toContain('cannot start independent sessions');
+    const grandchild = jsonOf<{ session_id: string }>(await control.handle(CHILD, 'start_session', { prompt: '型を確かめて', worktree: false }));
+    expect(host.created.at(-1)).toMatchObject({ parentId: CHILD, worktree: false, options: { mode: 'acceptEdits' } });
+    host.add(grandchild.session_id, repo, { parentId: CHILD });
+    expect(textOf(await control.handle(grandchild.session_id, 'start_session', { prompt: 'x', worktree: false }))).toContain('nested only 2 levels deep');
+    // 孫には、始められるフォルダを出さない（子には出す）
+    expect(jsonOf<{ start_folders?: string[] }>(await control.handle(grandchild.session_id, 'list_sessions', {})).start_folders).toBeUndefined();
+    expect(jsonOf<{ start_folders?: string[] }>(await control.handle(CHILD, 'list_sessions', {})).start_folders).toBeDefined();
+  });
+
+  it('start_session: 権限モードは親より強くできず、省くと親と同じ', async () => {
     host.modes.set(PARENT, 'acceptEdits');
     expect(textOf(await control.handle(PARENT, 'start_session', { prompt: 'x', worktree: false, permission_mode: 'bypassPermissions' }))).toContain('more permissive');
     const started = jsonOf<{ session_id: string; permission_mode: string }>(await control.handle(PARENT, 'start_session', { prompt: '登録画面を作って', worktree: false, name: '登録画面' }));
@@ -792,7 +836,10 @@ describe('ツールの実行（SessionsControl）', () => {
     expect(listed.start_folders).toEqual(expect.arrayContaining([repo, realpathSync(join(root, 'other')), realpathSync(join(root, 'far'))]));
     expect(new Set(listed.start_folders).size).toBe(listed.start_folders.length);
     expect(listed.sessions.map((s) => s.id)).not.toContain(OTHER_REPO);
-    expect(jsonOf(await control.handle(CHILD, 'list_sessions', {}))).not.toHaveProperty('start_folders');
+    // 子は孫を始められるので出す。孫には出さない
+    expect(jsonOf(await control.handle(CHILD, 'list_sessions', {}))).toHaveProperty('start_folders');
+    host.add('88888888-0000-4000-8000-000000000008', repo, { parentId: CHILD });
+    expect(jsonOf(await control.handle('88888888-0000-4000-8000-000000000008', 'list_sessions', {}))).not.toHaveProperty('start_folders');
     // リポジトリの中のシンボリックリンクから、外のフォルダで始めさせない
     symlinkSync('/etc', join(repo, 'etc-link'));
     expect(textOf(await control.handle(PARENT, 'start_session', { prompt: 'x', worktree: false, folder: join(repo, 'etc-link') }))).toContain('Cannot start in');
@@ -884,7 +931,7 @@ describe('ツールの実行（SessionsControl）', () => {
     expect(textOf(await control.handle(PARENT, 'rename_session', { session_id: PEER, name: 'x' }))).toContain('is not a child session');
     expect(textOf(await control.handle(PARENT, 'rename_session', { session_id: CHILD, name: '  ' }))).toBe('name (the new name) is empty.');
     expect(host.renamed).toHaveLength(1);
-    expect(SESSIONS_MCP_FOR_CHILD.tools.map((t) => t.name)).not.toContain('rename_session');
+    expect(SESSIONS_MCP_FOR_LEAF.tools.map((t) => t.name)).not.toContain('rename_session');
   });
 
   it('answer_question: 許可の確認には答えない。質問が出ていなければ答えない', async () => {
@@ -1453,8 +1500,8 @@ describe('ツールの実行（SessionsControl）', () => {
       expect(textOf(await configure({ session_id: PEER, effort: 'low' }))).toContain('is not a child session');
       for (const id of [PARENT, SIBLING]) expect(textOf(await control.handle(CHILD, 'configure_session', { session_id: id, effort: 'low' }))).toContain('is not a child session');
       expect(host.configured).toEqual([]);
-      expect(SESSIONS_MCP_FOR_CHILD.tools.map((t) => t.name)).not.toContain('configure_session');
-      expect(SESSIONS_MCP_FOR_CHILD.instructions).not.toContain('configure_session');
+      expect(SESSIONS_MCP_FOR_LEAF.tools.map((t) => t.name)).not.toContain('configure_session');
+      expect(SESSIONS_MCP_FOR_LEAF.instructions).not.toContain('configure_session');
     });
 
     it('get_session は、子の今の権限モード・モデル・エフォートを返す。動いていなければ、次に起動するときの指定（モードは null）', async () => {
@@ -1741,8 +1788,8 @@ describe('ツールの実行（SessionsControl）', () => {
       host.add(stranger, repo, { archived: true }, 'archived');
       expect(textOf(await restore(stranger))).toContain('is not a child session');
       expect(host.unarchived).toEqual([]);
-      // 子には見せない（PARENT_ONLY）。子からの呼び出しも断る（子には子がいない）
-      expect(SESSIONS_MCP_FOR_CHILD.tools.map((tool) => tool.name)).not.toContain('restore_session');
+      // 孫には見せない（子を作れない深さ）。子からの呼び出しも、自分の子でなければ断る
+      expect(SESSIONS_MCP_FOR_LEAF.tools.map((tool) => tool.name)).not.toContain('restore_session');
       expect(textOf(await restore(FAR_CHILD, CHILD))).toContain('is not a child session');
     });
 
@@ -2104,9 +2151,9 @@ describe('ツールの実行（SessionsControl）', () => {
       host.set(CHILD, 'idle');
       expect(textOf(await end({}, PEER))).toContain('is not a child session');
       expect(host.archives).toEqual([]);
-      expect(SESSIONS_MCP_FOR_CHILD.tools.map((t) => t.name)).not.toContain('end_session');
-    expect(SESSIONS_MCP_FOR_CHILD.tools.map((t) => t.name)).not.toContain('answer_permission');
-    expect(SESSIONS_MCP_FOR_CHILD.instructions).not.toContain('answer_permission');
+      expect(SESSIONS_MCP_FOR_LEAF.tools.map((t) => t.name)).not.toContain('end_session');
+    expect(SESSIONS_MCP_FOR_LEAF.tools.map((t) => t.name)).not.toContain('answer_permission');
+    expect(SESSIONS_MCP_FOR_LEAF.instructions).not.toContain('answer_permission');
     });
 
     it('アーカイブできなかったら、失敗として返す', async () => {
@@ -4486,3 +4533,122 @@ describe('会話のまとめ（read_session の中身）', () => {
     expect(() => testing.safeRelative('./:(top)')).toThrow();
   });
 });
+
+describe('ワークフロー（run_workflow）', () => {
+  let host: FakeHost;
+  let control: SessionsControl;
+  let repo: string;
+  const SCRIPT = [
+    "export const meta = { name: 'two-step', description: 'Find then check', phases: [{ title: 'Find' }] }",
+    "phase('Find')",
+    "const found = await agent('find things', { label: 'finder', agentType: 'implementer', schema: { type: 'object', properties: { n: { type: 'number' } }, required: ['n'] } })",
+    "const note = await agent('summarize ' + found.n)",
+    'return { n: found.n, note }',
+  ].join('\n');
+
+  beforeEach(() => {
+    repo = realpathSync(mkdtempSync(join(root, 'wf-')));
+    host = new FakeHost();
+    host.add(PARENT, repo);
+    host.modes.set(PARENT, 'acceptEdits');
+    host.transcripts.set(PARENT, join(root, 'project', 'conv-1.jsonl'));
+    host.events.set(PARENT, [{ type: 'user', id: 'u1', text: '/plan-issue 7' }]);
+    control = new SessionsControl({ host, enabled: () => true, archive: (id, options) => host.archive(id, options), home: '/nonexistent-home', notifyDelayMs: 10, workflowConcurrency: () => 4 });
+  });
+  afterEach(() => control.dispose());
+
+  // エージェントのセッションを、作業して終わったことにする（ターンの結果を置いてから、手が空いた状態にする）
+  const finish = (id: string, result: Partial<TurnResult>) => {
+    host.set(id, 'working');
+    host.results.set(id, { structuredOutput: undefined, text: null, error: false, interrupted: false, subtype: 'success', ...result });
+    host.set(id, 'idle');
+  };
+  const agentsOf = () => host.sessions.filter((s) => s.workflowRun);
+  const until = async (check: () => boolean) => {
+    for (let i = 0; i < 200 && !check(); i++) await new Promise((r) => setTimeout(r, 5));
+    expect(check()).toBe(true);
+  };
+  // 実行が終わるまで待って、get_workflow の結果を返す
+  const ended = async (runId: string) => {
+    let view = { status: 'running' } as { status: string; result: unknown; agents: { label: string; state: string }[] };
+    for (let i = 0; i < 200 && view.status === 'running'; i++) {
+      view = jsonOf(await control.handle(PARENT, 'get_workflow', { run_id: runId }));
+      if (view.status === 'running') await new Promise((r) => setTimeout(r, 5));
+    }
+    return view;
+  };
+
+  it('agent() ごとに、ワークフローの印を付けた子を起動し、ターンの結果を返す。結果を受け取ったら片付け、終わったら呼び出し元に知らせる', async () => {
+    const started = jsonOf<{ run_id: string; status: string; transcript_dir: string; script_path: string }>(await control.handle(PARENT, 'run_workflow', { script: SCRIPT }));
+    expect(started.status).toBe('running');
+    expect(started.transcript_dir).toBe(join(root, 'project', 'conv-1', 'subagents', 'workflows', started.run_id));
+    await until(() => agentsOf().length === 1);
+    const [first] = agentsOf();
+    expect(host.created.at(-1)).toMatchObject({ cwd: repo, parentId: PARENT, options: { agent: 'implementer', workflowRun: started.run_id, mode: 'acceptEdits', remoteControl: false, jsonSchema: { type: 'object' } } });
+    const sent = host.submitted.find((s) => s.id === first.id)!.text;
+    expect(sent).toContain('[Workflow harness — user request]');
+    expect(sent).toContain('  /plan-issue 7');
+    expect(sent).toContain('  find things');
+    // ワークフローのエージェントは、親に知らせない
+    finish(first.id, { structuredOutput: { n: 3 } });
+    await until(() => agentsOf().length === 2);
+    expect(host.archives.map((a) => a.id)).toContain(first.id);
+    const second = agentsOf()[1];
+    expect(host.submitted.find((s) => s.id === second.id)!.text).toContain('summarize 3');
+    finish(second.id, { text: 'all good' });
+    const view = await ended(started.run_id);
+    expect(view.status).toBe('completed');
+    expect(view.result).toEqual({ n: 3, note: 'all good' });
+    expect(view.agents.map((a) => [a.label, a.state])).toEqual([
+      ['finder', 'done'],
+      ['summarize 3', 'done'],
+    ]);
+    // 呼び出し元の手が空いていれば、終わりの知らせが届く。エージェントの終わりは知らせない
+    await until(() => host.submitted.some((s) => s.id === PARENT));
+    const notices = host.submitted.filter((s) => s.id === PARENT).map((s) => s.text);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain('The workflow "two-step"');
+    expect(notices[0]).toContain('has completed');
+    // 完了の記録は、Claude Code と同じ場所
+    expect(JSON.parse(readFileSync(join(root, 'project', 'conv-1', 'workflows', `${started.run_id}.json`), 'utf8'))).toMatchObject({ status: 'completed', workflowName: 'two-step' });
+  });
+
+  it('schema のエージェントが構造化された結果を返さなかった・失敗した・中断したら、その agent() は null', async () => {
+    const script = "export const meta = { name: 'n', description: 'd' }\nreturn await parallel([1,2,3].map(i => () => agent('job ' + i, { schema: { type: 'object', properties: {} } })))";
+    const started = jsonOf<{ run_id: string }>(await control.handle(PARENT, 'run_workflow', { script }));
+    await until(() => agentsOf().length === 3);
+    const [a, b, c] = agentsOf();
+    finish(a.id, { text: 'no structured output' });
+    finish(b.id, { error: true, text: 'API Error' });
+    finish(c.id, { interrupted: true });
+    expect((await ended(started.run_id)).result).toEqual([null, null, null]);
+  });
+
+  it('stop_workflow: 動いているエージェントを止め、実行は killed。止めたあとも知らせが届く', async () => {
+    const script = "export const meta = { name: 'n', description: 'd' }\nreturn await agent('long job')";
+    const started = jsonOf<{ run_id: string }>(await control.handle(PARENT, 'run_workflow', { script }));
+    await until(() => agentsOf().length === 1);
+    expect(jsonOf<{ stopped: boolean }>(await control.handle(PARENT, 'stop_workflow', { run_id: started.run_id })).stopped).toBe(true);
+    expect(host.interrupted).toContain(agentsOf()[0].id);
+    expect((await ended(started.run_id)).status).toBe('killed');
+    await until(() => host.submitted.some((s) => s.id === PARENT && s.text.includes('been stopped')));
+  });
+
+  it('名前でスクリプトを探す。孫・ワークフローのエージェントからは動かせない。引数の誤りは断る', async () => {
+    mkdirSync(join(repo, '.claude', 'workflows'), { recursive: true });
+    writeFileSync(join(repo, '.claude', 'workflows', 'flow.js'), "export const meta = { name: 'saved-flow', description: 'd' }\nreturn args.x * 2");
+    const started = jsonOf<{ run_id: string; script_path: string }>(await control.handle(PARENT, 'run_workflow', { name: 'saved-flow', args: { x: 21 } }));
+    expect(started.script_path).toBe(join(repo, '.claude', 'workflows', 'flow.js'));
+    expect((await ended(started.run_id)).result).toBe(42);
+    expect(textOf(await control.handle(PARENT, 'run_workflow', { name: 'nope' }))).toContain('No workflow named "nope"');
+    expect(textOf(await control.handle(PARENT, 'run_workflow', {}))).toContain('Pass script, script_path or name');
+    expect(textOf(await control.handle(PARENT, 'run_workflow', { name: 'a', script: 'b' }))).toContain('only one of');
+    host.add(CHILD, repo, { parentId: PARENT });
+    host.add(SIBLING, repo, { parentId: CHILD });
+    expect(textOf(await control.handle(SIBLING, 'run_workflow', { name: 'saved-flow' }))).toContain('cannot run workflows');
+    host.add(OTHER_REPO, repo, { parentId: PARENT, workflowRun: 'wf_x' });
+    expect(textOf(await control.handle(OTHER_REPO, 'run_workflow', { name: 'saved-flow' }))).toContain('cannot run workflows');
+    expect(textOf(await control.handle(OTHER_REPO, 'start_session', { prompt: 'x', worktree: false }))).toContain('cannot start sessions');
+  });
+});
+

@@ -611,3 +611,20 @@ describe('WorkflowTracker', () => {
     });
   });
 });
+
+describe('tanacode が動かしたワークフロー', () => {
+  it('様子は、run_workflow の tool_use ID と結ばれてから一覧に出る。エージェントの会話ログは、記録のフォルダから引く', () => {
+    const seen: WorkflowRun[][] = [];
+    const t = new WorkflowTracker((next) => seen.push(next));
+    const run = { runId: 'wf_t1', name: 'flow', summary: 's', status: 'running', phases: [], agents: [], startedAt: 1, durationMs: null, totalTokens: null, totalToolCalls: null, resumed: false, resumedLater: false };
+    t.putExternal(run, '/logs/s1/subagents/workflows/wf_t1');
+    expect(t.all()).toEqual([]);
+    t.linkExternal('toolu_run', 'wf_t1');
+    expect(t.all()).toEqual([{ ...run, toolUseId: 'toolu_run' }]);
+    t.putExternal({ ...run, status: 'completed' }, '/logs/s1/subagents/workflows/wf_t1');
+    expect(t.all()[0]).toMatchObject({ toolUseId: 'toolu_run', status: 'completed' });
+    expect(t.agentLogFile('toolu_run', 'tabc')).toBe('/logs/s1/subagents/workflows/wf_t1/agent-tabc.jsonl');
+    t.dispose();
+  });
+});
+

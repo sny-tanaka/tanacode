@@ -68,6 +68,8 @@ export type ResultMessage = {
   duration_ms: number;
   num_turns: number;
   result?: string;
+  // --json-schema で起動したときの、検証に通った結果
+  structured_output?: unknown;
   stop_reason: string | null;
   terminal_reason?: string;
   total_cost_usd?: number;

@@ -434,6 +434,7 @@ const SessionManager = fakeClass('SessionManager', {
   removeOutsideRead: echo('manager.removeOutsideRead'),
   open: echo('manager.open'),
   childrenOf: () => [],
+  descendantsOf: () => [],
   archive: echo('manager.archive'),
   worktreeLeftovers: echo('manager.worktreeLeftovers'),
   worktreeCleanup: echo('manager.worktreeCleanup'),

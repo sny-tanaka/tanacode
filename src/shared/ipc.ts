@@ -441,6 +441,8 @@ export type SessionSummary = {
   // 起動に重ねる、登録した設定ファイルの ID（SettingsFile.id）。null は標準の設定のまま
   settingsFile: string | null;
   // 起動時に --agent で渡すエージェント定義の名前（start_session の agent）。無いもの・null は役なし（Claude Code の既定）
+  // tanacode のワークフロー（run_workflow）の agent() のために起動したセッションなら、その実行の ID（runId）。子を作れず、親に知らせない
+  workflowRun?: string;
   agent?: string | null;
   // Remote Control を使うか（このセッションの指定。実際につながっているかは会話ログの bridge_status で分かる）
   remoteControl: boolean;
@@ -589,7 +591,19 @@ export type SessionOptions = { model: string | null; effort: string | null; sett
 // agent: --agent で渡すエージェント定義の名前（start_session の agent）。無いもの・null は役なし
 // 発言の送り方。asParent: 新規セッションの画面の「親として始める」（最初の指示の前に、TANACODE_PARENT.md を付ける）
 export type SubmitOptions = { asParent?: boolean };
-export type NewSessionOptions = SessionOptions & { mode: PermissionMode | null; remoteControl: boolean; worktree: boolean; addedFolders?: string[]; capMode?: boolean; agent?: string | null };
+// jsonSchema: 起動のときに --json-schema で渡す JSON Schema（tanacode のワークフローの agent() の schema。ターンの終わりの result に structured_output が入る）
+export type NewSessionOptions = SessionOptions & {
+  mode: PermissionMode | null;
+  remoteControl: boolean;
+  worktree: boolean;
+  addedFolders?: string[];
+  capMode?: boolean;
+  agent?: string | null;
+  jsonSchema?: Record<string, unknown> | null;
+  // agentsOverride: --agents で渡すエージェント定義（agent の定義の tools に StructuredOutput を足したもの。workflow-runner/agent-definition.ts）
+  agentsOverride?: Record<string, unknown> | null;
+  workflowRun?: string | null;
+};
 // worktree で始めたセッションを、作れなかった（Claude Code が worktree を作らずに終わった）。id: 始めたときに返した id（セッションは、もう一覧に無い）/
 // cwd: 始めようとしたフォルダ / error: 理由
 export type SessionCreateFailed = { id: string; cwd: string; error: string };

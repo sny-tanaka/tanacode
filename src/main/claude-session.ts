@@ -49,6 +49,10 @@ type BaseOptions = {
   effort: string | null;
   // --agent で渡すエージェント定義の名前（役）。null・無いものは役なし
   agent?: string | null;
+  // --json-schema で渡す JSON Schema（ターンの終わりの result に structured_output が入る）。null・無いものは渡さない
+  jsonSchema?: Record<string, unknown> | null;
+  // --agents で渡すエージェント定義（--agent の定義を上書きする）。null・無いものは渡さない
+  agentsOverride?: Record<string, unknown> | null;
   // 起動の前に書いた、--settings・--mcp-config に渡すファイル（launch-files.ts）。引き継ぐ claude（起動しない）だけ null
   settings: PreparedLaunch | null;
   // statusLine の JSON を書かせるファイル（--settings で足す statusLine が環境変数から読む。TUI の間だけ動く）
@@ -311,7 +315,7 @@ export class ClaudeSession {
 // kind を省くと tui（ターミナルモード）
 export function claudeArgs(
   options: Pick<Options, 'claudeSessionId' | 'resume' | 'remoteControlName' | 'model' | 'effort' | 'permissionMode'> & { settings: PreparedLaunch | null } &
-    Partial<Pick<Options, 'kind' | 'agent' | 'worktree' | 'browser' | 'sessions' | 'checklist' | 'walkthrough' | 'sessionId' | 'terminal' | 'addDirs'>>,
+    Partial<Pick<Options, 'kind' | 'agent' | 'jsonSchema' | 'agentsOverride' | 'worktree' | 'browser' | 'sessions' | 'checklist' | 'walkthrough' | 'sessionId' | 'terminal' | 'addDirs'>>,
 ): string[] {
   const {
     kind = 'tui',
@@ -321,6 +325,8 @@ export function claudeArgs(
     model,
     effort,
     agent = null,
+    jsonSchema = null,
+    agentsOverride = null,
     permissionMode,
     settings,
     worktree = null,
@@ -340,7 +346,11 @@ export function claudeArgs(
   // 上書きする。付けなければ、役の定義の model か、無ければ Claude Code の既定になる。--resume でも前回のモデルでなく役のものになる。2.1.325 で実測）
   const chosenModel = model ?? settings?.model ?? null;
   if (chosenModel || !agent) args.push('--model', chosenModel ?? 'default');
+  // --agent の定義の上書き（同じ名前の定義を --agents で渡すと、そちらが使われる。2.1.336 で実測）。--agent より前に置く
+  if (agentsOverride) args.push('--agents', JSON.stringify(agentsOverride));
   if (agent) args.push('--agent', agent);
+  // 構造化された結果（Claude Code が StructuredOutput のツールを足し、検証に通るまで直させる。result の structured_output。2.1.336 で実測）
+  if (jsonSchema) args.push('--json-schema', JSON.stringify(jsonSchema));
   if (effort) args.push('--effort', effort);
   if (permissionMode) args.push('--permission-mode', permissionMode);
   // --add-dir も値をいくつも取るので、--settings より前に置く（次の -- で終わる）

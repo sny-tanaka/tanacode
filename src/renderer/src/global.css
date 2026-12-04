@@ -2656,6 +2656,10 @@ button.session-ref:hover {
   width: 1px;
   background: var(--border-strong);
 }
+/* 孫のセッション（子の下にぶら下げる）。子よりもう 1 段字下げする */
+.session-row.grandchild {
+  margin-left: 44px;
+}
 /* 親の行の、子セッションを畳む・開くボタン。畳んでいる間は子の数を出す */
 .session-children {
   flex: none;

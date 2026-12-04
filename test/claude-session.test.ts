@@ -172,7 +172,7 @@ describe('起動', () => {
       session({ sessions }).claude.start();
       expect(host.spawned[1].request.env.TANACODE_TOOL_PERMISSIONS_DIR).toBe('');
       // 子セッションにも、ほかの MCP の材料からでも渡す
-      session({ sessions: { ...sessions, child: true }, checklist: { ...sessions, permissionsDir: '/u/tool-permissions' } }).claude.start();
+      session({ sessions: { ...sessions, depth: 1 }, checklist: { ...sessions, permissionsDir: '/u/tool-permissions' } }).claude.start();
       expect(host.spawned[2].request.env.TANACODE_TOOL_PERMISSIONS_DIR).toBe('/u/tool-permissions');
     } finally {
       if (before === undefined) delete process.env.TANACODE_TOOL_PERMISSIONS_DIR;
@@ -276,6 +276,17 @@ describe('役（--agent）', () => {
     const args = launchArgs({ ...base, model: null });
     expect(valueOf(args, '--model')).toBe('default');
     expect(args).not.toContain('--agent');
+    expect(args).not.toContain('--json-schema');
+    expect(args).not.toContain('--agents');
+  });
+
+  it('ワークフローの agent(): schema は --json-schema で、定義の上書きは --agent の前に --agents で渡す', () => {
+    const schema = { type: 'object', properties: { n: { type: 'number' } } };
+    const override = { implementer: { description: 'd', prompt: 'p', tools: ['Read', 'StructuredOutput'] } };
+    const args = launchArgs({ ...base, model: null, agent: 'implementer', jsonSchema: schema, agentsOverride: override });
+    expect(JSON.parse(valueOf(args, '--json-schema')!)).toEqual(schema);
+    expect(JSON.parse(valueOf(args, '--agents')!)).toEqual(override);
+    expect(args.indexOf('--agents')).toBeLessThan(args.indexOf('--agent'));
   });
 });
 

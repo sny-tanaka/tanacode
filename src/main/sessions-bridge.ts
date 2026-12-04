@@ -1,4 +1,4 @@
-import { SESSIONS_MCP, SESSIONS_MCP_FOR_CHILD } from '@shared/session-tools';
+import { sessionsMcpFor } from '@shared/session-tools';
 import { mcpServerEntry, type McpLaunch, type McpServerEntry } from './mcp-bridge';
 
 // セッションの中継（sessions-mcp.ts。Claude Code が起動する MCP サーバー）に渡すもの。ソケットのやりとりは mcp-bridge.ts
@@ -6,11 +6,11 @@ import { mcpServerEntry, type McpLaunch, type McpServerEntry } from './mcp-bridg
 // 中継に渡す環境変数（--mcp-config の env）。ソケットのパスと、どのセッションの Claude Code か（呼び出し元。親子の関係はアプリの記録で判断する）
 export const SESSIONS_SOCKET_ENV = 'TANACODE_SESSIONS_SOCKET';
 export const SESSIONS_SESSION_ENV = 'TANACODE_SESSIONS_SESSION';
-// 子セッションの中継なら 1。子を動かすツールを、ツールの一覧に出さない
-export const SESSIONS_CHILD_ENV = 'TANACODE_SESSIONS_CHILD';
+// セッションの深さ（親のないセッションは 0。@shared/session-tools の sessionDepth）。0 でなければ渡す。深さに合うツールだけを一覧に出す
+export const SESSIONS_DEPTH_ENV = 'TANACODE_SESSIONS_DEPTH';
 
-// child: 子セッションに足す（子を動かすツールを出さない）
-export type SessionsMcpLaunch = McpLaunch & { child?: boolean };
+// depth: 足すセッションの深さ（省けば 0。子は 1、孫は 2）。深さに合うツールだけを出す（sessionsMcpFor）
+export type SessionsMcpLaunch = McpLaunch & { depth?: number };
 
 // アプリが起動していないとき、中継が Claude に返す文
 export const SESSIONS_CLOSED_MESSAGE = 'tanacode is not running. To work with other sessions, ask the user to start tanacode.';
@@ -25,6 +25,7 @@ const CLAUDE_TIMEOUT_MS = SESSIONS_CALL_TIMEOUT_MS + 60_000;
 
 // --mcp-config に入れるセッションのサーバー。sessionId: どのセッションの Claude Code か（中継の env で渡す）
 export function sessionsMcpServer(launch: SessionsMcpLaunch, sessionId: string): McpServerEntry {
-  const env = { [SESSIONS_SOCKET_ENV]: launch.socketPath, [SESSIONS_SESSION_ENV]: sessionId, ...(launch.child ? { [SESSIONS_CHILD_ENV]: '1' } : {}) };
-  return mcpServerEntry(launch.child ? SESSIONS_MCP_FOR_CHILD : SESSIONS_MCP, launch, env, CLAUDE_TIMEOUT_MS);
+  const depth = launch.depth ?? 0;
+  const env = { [SESSIONS_SOCKET_ENV]: launch.socketPath, [SESSIONS_SESSION_ENV]: sessionId, ...(depth > 0 ? { [SESSIONS_DEPTH_ENV]: String(depth) } : {}) };
+  return mcpServerEntry(sessionsMcpFor(depth), launch, env, CLAUDE_TIMEOUT_MS);
 }

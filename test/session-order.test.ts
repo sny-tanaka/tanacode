@@ -71,12 +71,17 @@ it('親が同じ区分にいない子は、いちばん上の段に出して親�
   expect(rows(active, all)).toEqual(['c1<p', 'c2', 'a']);
 });
 
-it('孫や、親子が輪になったものは、いちばん上の段に出す（親子は 1 段まで）', () => {
-  const received = [session('p'), child('c', 'p'), child('g', 'c'), child('x', 'y'), child('y', 'x')];
-  expect(rows(received)).toEqual(['p', '  c', 'g<c', 'x<y', 'y<x']);
-});
-
 it('ロックした並びでも、子は親の直後に出す', () => {
   const received = [child('c1', 'p'), session('a'), session('p')];
   expect(rows(inLockedOrder(received, ['p', 'a', 'c1']))).toEqual(['p', '  c1', 'a']);
+});
+
+it('孫は子の直後に、もう 1 段下げて出す。親を畳めば孫も出さない。ひ孫（上限より深いもの）と、親子が輪になったものは上の段に出す', () => {
+  const received = [child('g1', 'c1'), session('p'), child('c1', 'p'), child('c2', 'p'), child('g2', 'c1'), child('gg', 'g1'), session('a')];
+  expect(rows(received)).toEqual(['p', '  c1', '    g1', '    g2', '  c2', 'gg<g1', 'a']);
+  expect(rows(received, received, ['p'])).toEqual(['p', 'gg<g1', 'a']);
+  expect(rows(received, received, ['c1'])).toEqual(['p', '  c1', '  c2', 'gg<g1', 'a']);
+  expect(sessionTree(received, received, new Set())[1].children.map((s) => s.id)).toEqual(['g1', 'g2']);
+  const loop = [child('x', 'y'), child('y', 'x')];
+  expect(rows(loop)).toEqual(['x<y', 'y<x']);
 });

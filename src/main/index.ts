@@ -932,13 +932,13 @@ function registerIpc(): void {
   handle(IpcChannel.SessionsRemove, async (e, id: string, options?: ArchiveOptions) => {
     const p = P(e);
     p.shells.killOwner(id);
-    const targets = [id, ...p.manager.childrenOf(id)];
+    const targets = [id, ...p.manager.descendantsOf(id)];
     p.browser.forget(id);
     let removal: Awaited<ReturnType<typeof p.manager.remove>>;
     try {
       removal = await p.manager.remove(id, options);
     } finally {
-      // 子のブラウザは、消えた子とアーカイブ済みの子のものだけを閉じる（親を消しても、戻しておいた子は動き続ける）
+      // 子孫のブラウザは、消えたものとアーカイブ済みのものだけを閉じる（親を消しても、戻しておいた子は動き続ける）
       for (const child of targets.slice(1)) {
         const s = p.manager.summary(child);
         if (!s || s.archived) p.browser.forget(child);

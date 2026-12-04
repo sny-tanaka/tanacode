@@ -15,7 +15,7 @@ import { normalizeUrl } from '../../src/renderer/src/preview/PreviewPane';
 import { formatComments } from '../../src/renderer/src/review/comments';
 import { branchPaths } from '../../src/renderer/src/scm/ScmPanel';
 import { useScmView } from '../../src/renderer/src/scm/scmView';
-import { isWorking, liveChildrenOf } from '../../src/renderer/src/sessions/sessionTree';
+import { isWorking, liveDescendantsOf } from '../../src/renderer/src/sessions/sessionTree';
 import { stableRuns } from '../../src/renderer/src/tasks/stableRuns';
 import { buildTasks, elapsed, stoppable } from '../../src/renderer/src/tasks/taskList';
 import { flowGroups, flowPhases } from '../../src/renderer/src/workflow/flow';
@@ -37,9 +37,17 @@ describe('セッション', () => {
     expect(isWorking(summary({ running: false, worktree: { name: 'w', branch: 'b', root: '/r', preparing: 'installing' } }), 'not-started')).toBe(true);
   });
 
-  it('liveChildrenOf: アーカイブしていない子だけ', () => {
-    const list = [summary({ id: 'p' }), summary({ id: 'c1', parentId: 'p' }), summary({ id: 'c2', parentId: 'p', archived: true }), summary({ id: 'x', parentId: 'q' })];
-    expect(liveChildrenOf(list, 'p').map((s) => s.id)).toEqual(['c1']);
+  it('liveDescendantsOf: アーカイブしていない子孫（子と孫）だけ。アーカイブ済みの子の下の孫もたどる', () => {
+    const list = [
+      summary({ id: 'p' }),
+      summary({ id: 'c1', parentId: 'p' }),
+      summary({ id: 'c2', parentId: 'p', archived: true }),
+      summary({ id: 'g1', parentId: 'c1' }),
+      summary({ id: 'g2', parentId: 'c2' }),
+      summary({ id: 'x', parentId: 'q' }),
+    ];
+    expect(liveDescendantsOf(list, 'p').map((s) => s.id)).toEqual(['c1', 'g1', 'g2']);
+    expect(liveDescendantsOf([summary({ id: 'a', parentId: 'b' }), summary({ id: 'b', parentId: 'a' })], 'a').map((s) => s.id)).toEqual(['b']);
   });
 
   it('errorMessage: IPC の失敗の前置きを外して、本文だけにする', () => {
