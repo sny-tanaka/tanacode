@@ -3801,13 +3801,16 @@ export class SessionManager {
     const record = this.store.get(id);
     const modelId = patch.model ?? before?.model?.id ?? null;
     const now = Date.now();
+    const context = patch.context !== undefined ? patch.context : (before?.context ?? null);
+    const contextLimit = context?.size ?? (modelId === (before?.model?.id ?? null) ? before?.contextLimit : undefined);
     const next: StatusLineInfo = {
       model: modelId ? { id: modelId, name: modelName(modelId) ?? initModelName(rt.init, modelId) ?? modelId } : null,
       // 実際に使っているエフォート（get_settings の applied・init）。まだ知らせが無ければ、アプリで選んだもの
       effort: patch.effort !== undefined ? patch.effort : before ? before.effort : (record?.effort ?? null),
       version: patch.version ?? before?.version ?? null,
       // null は、分からなくなった（/clear のあと）
-      context: patch.context !== undefined ? patch.context : (before?.context ?? null),
+      context,
+      ...(contextLimit ? { contextLimit } : {}),
       // 値が無いときに空で上書きしない。送り直す前の値には、受け取った時刻を添えたままにする（あとで get_usage で聞いた新しい値を、
       // 古い値で戻さない）
       rateLimits: patch.rateLimits ?? before?.rateLimits ?? null,

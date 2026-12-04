@@ -48,7 +48,8 @@ export function contextUsage(
 ): { tokens: number | null; limit: number } {
   const context = statusLine?.context;
   if (context) return { tokens: context.tokens > 0 ? context.tokens : (contextTokens ?? 0), limit: context.size };
-  return { tokens: contextTokens, limit: contextWindow(model, contextTokens) };
+  // 上限が分からなくなった（/clear のあと）ら、最後に分かった上限を使う。それも無ければ、モデルと量から見積もる
+  return { tokens: contextTokens, limit: statusLine?.contextLimit ?? contextWindow(model, contextTokens) };
 }
 
 // コンテキストの割合（0〜100）。使用量が分からなければ null

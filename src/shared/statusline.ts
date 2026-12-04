@@ -8,6 +8,9 @@ export type StatusLineInfo = {
   effort: string | null;
   version: string | null;
   context: { size: number; usedPercent: number; tokens: number } | null;
+  // 最後に分かったコンテキストの上限（context.size）。/clear で context が分からなくなっても残し、会話ログの量から割合を見積もるのに使う。
+  // Claude Code 2.1.334 から、上限はモデルだけでは決まらない（get_context_usage が 40 万などの autoWindow を返す）ため。モデルが変わったら捨てる
+  contextLimit?: number;
   rateLimits: { fiveHour: RateLimit | null; sevenDay: RateLimit | null } | null;
   costUsd: number | null;
   // 今の会話の会話ログ。/clear で新しい会話になると変わる

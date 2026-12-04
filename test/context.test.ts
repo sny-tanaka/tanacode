@@ -256,6 +256,10 @@ describe('コンテキストの使用量と割合（ヘッダーのメーター�
     expect(contextUsage(null, { ...statusLine(1), context: null }, 300_000)).toEqual({ tokens: 300_000, limit: 1_000_000 });
   });
 
+  it('/clear で上限が分からなくなったら、最後に分かった上限を使う（Claude Code 2.1.334 から、上限はモデルだけでは決まらない）', () => {
+    expect(contextUsage('claude-opus-5-5', { ...statusLine(1), context: null, contextLimit: 400_000 }, 340_000)).toEqual({ tokens: 340_000, limit: 400_000 });
+  });
+
   it('割合は 0〜100。使用量が分からない・上限が無いときは null', () => {
     expect(contextPercent({ tokens: 170_000, limit: 200_000 })).toBe(85);
     expect(contextPercent({ tokens: 0, limit: 200_000 })).toBe(0);
