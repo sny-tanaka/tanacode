@@ -5,7 +5,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { ComposedSettings, SettingsFiles } from '../src/main/settings-files';
 import type { SessionStore } from '../src/main/session-store';
 import { fileArg } from './helpers/launch';
-import { line, ScriptedApp, stream, type ScriptedOptions } from './helpers/scripted-claude';
+import { INIT_RESPONSE, line, ScriptedApp, stream, type ScriptedOptions } from './helpers/scripted-claude';
+
+// 設定によっては使えるモデル（initialize の models に足す）
+const SONNET = { value: 'sonnet', resolvedModel: 'claude-sonnet-5-5', displayName: 'Sonnet 5.5', supportedEffortLevels: ['low', 'medium', 'high'], supportsAutoMode: true };
 
 // 起動のしかた: 登録した設定ファイル（--settings・--model）と、アプリが足す MCP サーバー（--mcp-config）、プロファイルの設定のフォルダ（SessionManager）
 
@@ -90,17 +93,20 @@ describe('登録した設定ファイル', () => {
     expect(app.host.pipes).toEqual([]);
   });
 
-  it('configure: 設定ファイルを変えると、モデルとエフォートを既定に戻して起動し直す。標準に戻すと、合わせたファイルを片付ける', async () => {
+  it('configure: 設定ファイルを変えても、選んだモデルとエフォートはそのままで起動し直す。標準に戻すと、合わせたファイルを片付ける', async () => {
     const { files, calls } = fakeSettingsFiles(null);
     start({ settingsFiles: files });
+    app.answers.set('initialize', { ...INIT_RESPONSE, models: [...INIT_RESPONSE.models, SONNET] });
     const { id, pipe } = app.create({ model: 'sonnet', effort: 'high' });
     await app.ready(id);
     await app.manager.configure(id, { model: 'sonnet', effort: 'high', settingsFile: 'work' });
     expect(pipe.exitedWith).toBe(0);
-    expect(app.manager.summary(id)).toMatchObject({ model: null, effort: null, settingsFile: 'work' });
-    // 設定ファイルにモデルが無ければ、既定のモデル
-    expect(app.pipe(id).arg('--model')).toBe('default');
-    expect(app.pipe(id).arg('--effort')).toBeNull();
+    await app.ready(id);
+    expect(app.manager.summary(id)).toMatchObject({ model: 'sonnet', effort: 'high', settingsFile: 'work' });
+    expect(app.pipe(id).arg('--model')).toBe('sonnet');
+    expect(app.pipe(id).arg('--effort')).toBe('high');
+    // 新しい設定でも使えるので、戻さない
+    expect(app.pipe(id).requests('set_model')).toEqual([]);
     expect(fileArg(app.pipe(id).request.args, '--settings')).toMatchObject({ registered: 'work' });
     calls.length = 0;
     await app.manager.configure(id, { model: null, effort: null, settingsFile: null });
@@ -109,6 +115,34 @@ describe('登録した設定ファイル', () => {
     expect(isLaunchFile(app.pipe(id).arg('--settings'), id)).toBe(true);
     expect(fileArg(app.pipe(id).request.args, '--settings')).not.toHaveProperty('registered');
     expect(fileArg(app.pipe(id).request.args, '--settings')).toHaveProperty('statusLine');
+  });
+
+  it('configure: モデルを選んでいない（既定のまま）ときに設定ファイルを変えても、今使っているモデルを残す（新しい設定の既定に変えない）', async () => {
+    const { files } = fakeSettingsFiles('opus');
+    start({ settingsFiles: files });
+    const { id } = app.create();
+    await app.ready(id);
+    // 今使っているモデルは、Claude Code が知らせたもの（get_settings の applied。台本では claude-opus-5-5）
+    await app.waitFor('今のモデル', () => app.manager.currentModel(id) === 'claude-opus-5-5');
+    await app.manager.configure(id, { model: null, effort: null, settingsFile: 'work' });
+    await app.ready(id);
+    expect(app.manager.summary(id)).toMatchObject({ model: 'claude-opus-5-5', effort: null, settingsFile: 'work' });
+    expect(app.pipe(id).arg('--model')).toBe('claude-opus-5-5');
+  });
+
+  it('configure: 設定ファイルを変えて残したモデルが、新しい設定で使えなければ（initialize の models に無い）、その設定の既定に戻して知らせる', async () => {
+    const { files } = fakeSettingsFiles(null);
+    start({ settingsFiles: files });
+    app.answers.set('initialize', { ...INIT_RESPONSE, models: [...INIT_RESPONSE.models, SONNET] });
+    const { id } = app.create({ model: 'sonnet', effort: 'high' });
+    await app.ready(id);
+    // 新しい設定の Claude Code は、sonnet を知らない
+    app.answers.set('initialize', INIT_RESPONSE);
+    await app.manager.configure(id, { model: 'sonnet', effort: 'high', settingsFile: 'work' });
+    await app.waitFor('既定に戻す', () => app.manager.summary(id)?.model === null);
+    expect(app.manager.summary(id)).toMatchObject({ model: null, effort: null, settingsFile: 'work' });
+    expect(app.pipe(id).requests('set_model').map((r) => r.request.model)).toEqual([null]);
+    expect(app.events(id).some((e) => e.type === 'info' && e.text.includes('モデル（sonnet）はそのままにしようとしましたが'))).toBe(true);
   });
 
   it('configure: 使えない設定ファイルには変えない（記録も、動いている claude もそのまま）', async () => {

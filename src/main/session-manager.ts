@@ -455,6 +455,8 @@ type Listeners = {
 
 export class SessionManager {
   private readonly runtimes = new Map<string, Runtime>();
+  // 設定ファイルを切り替えたときに、そのまま残したモデル（アプリが今のモデルから決めたもの）。次の起動の initialize で、新しい設定で使えるかを確かめる
+  private readonly keptModels = new Map<string, string>();
   private focusedId: string | null = null;
   private closed = false;
   // Claude がフォルダの外で読んだものを、エクスプローラーに出さない場所（初めて要るときに決める）
@@ -2059,9 +2061,12 @@ export class SessionManager {
     const settingsFile = options.settingsFile ?? null;
     const settingsChanged = (record?.settingsFile ?? null) !== settingsFile;
     if (settingsChanged) this.checkSettingsFile(settingsFile);
-    // 設定ファイルを変えたら、モデルとエフォートは新しい設定の既定に戻す（前の設定のモデルが、新しい設定で使えるとは限らない）
-    const model = settingsChanged ? null : options.model;
-    const effort = settingsChanged ? null : options.effort;
+    // 設定ファイルを変えても、モデルとエフォートは変えない。選んでいなければ（既定のまま）、今使っているものを選んだことにして残す
+    // （新しい設定の既定に変わらないように）。前の設定のモデルが、新しい設定で使えるとは限らないので、次の起動で確かめる（keptModels）
+    const model = settingsChanged ? (options.model ?? this.currentModel(id)) : options.model;
+    const effort = settingsChanged ? (options.effort ?? this.currentEffort(id)) : options.effort;
+    if (settingsChanged && model) this.keptModels.set(id, model);
+    else if (settingsChanged) this.keptModels.delete(id);
     const rt = this.runtimes.get(id);
     if (rt?.process?.client && rt.ready && !settingsChanged && (!rt.init || !model || modelEntry(rt.init, model))) {
       await this.switchModel(id, rt, model, effort);
@@ -2069,6 +2074,32 @@ export class SessionManager {
     }
     this.store.update(id, { model, effort, settingsFile });
     if (rt?.process) return this.restart(id);
+    this.emitSessions();
+  }
+
+  // 設定ファイルを切り替えて残したモデルを、新しい設定で使えるか確かめる（initialize の models）。使えなければ既定に戻して知らせる。
+  // 使えても、残したエフォートをそのモデルで選べなければ、エフォートの指定を外す。確かめるのは切り替えた直後の起動だけ
+  // （ふだんの起動では、models に無い ID（Bedrock の ID など）も選べるので確かめない）
+  private async checkKeptModel(id: string, rt: Runtime, init: InitializeResponse): Promise<void> {
+    const kept = this.keptModels.get(id);
+    this.keptModels.delete(id);
+    const record = this.store.get(id);
+    if (!kept || !rt.process?.client || record?.model !== kept) return;
+    const client = rt.process.client;
+    const entry = modelEntry(init, kept);
+    if (!entry) {
+      await client.request('set_model', { model: null }).catch(() => {});
+      await client.request('apply_flag_settings', { settings: { effortLevel: null } }).catch(() => {});
+      this.store.update(id, { model: null, effort: null });
+      this.pushEvents(id, [{ type: 'info', id: `model-kept:${Date.now()}`, text: t('main.settingsFile.modelKept', { model: initModelName(init, kept) ?? modelName(kept) ?? kept }) }]);
+    } else if (record.effort && !effortsOf(entry).includes(record.effort)) {
+      await client.request('apply_flag_settings', { settings: { effortLevel: null } }).catch(() => {});
+      this.store.update(id, { effort: null });
+    } else return;
+    // ヘッダーのモデルとエフォートを、実際に使うもの（新しい設定の既定）にする
+    const settings = await client.request<SettingsResponse>('get_settings').catch(() => null);
+    if (rt.process?.client !== client) return;
+    this.updateStatus(id, rt, { effort: settings?.applied?.effort ?? null, ...(settings?.applied?.model ? { model: settings.applied.model } : {}) });
     this.emitSessions();
   }
 
@@ -3112,6 +3143,8 @@ export class SessionManager {
       ...(applied?.model ? { model: applied.model } : {}),
       ...(init.claude_code_version ? { version: init.claude_code_version } : {}),
     });
+    await this.checkKeptModel(id, rt, init);
+    if (rt.process !== process) return;
     // 選んだモデルで auto を使えなければ、manual に戻す（決めたこと。設計書 15 節）
     if (rt.knownMode === 'auto' && !autoAvailable(init, this.store.get(id)?.model ?? null)) {
       await client.request('set_permission_mode', { mode: streamMode('manual') }).catch(() => {});

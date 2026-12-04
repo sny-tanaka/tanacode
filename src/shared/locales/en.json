@@ -224,6 +224,7 @@
       "duplicateName": "A settings file named “{name}” already exists",
       "removed": "The settings file this session used has been removed from the list. Register it again with “Manage…” in the picker, or switch to another settings file.",
       "unavailable": "Settings files aren't available",
+      "modelKept": "Tried to keep the model ({model}) after switching settings files, but the new settings can't use it, so the session now uses that settings file's default model",
       "rejected": "Claude Code was stopped because a settings file has entries it can't read. Fix them and start again.\n{details}",
       "ignored": "Some settings files have entries Claude Code can't read. Claude Code is running without them.\n{details}"
     },
