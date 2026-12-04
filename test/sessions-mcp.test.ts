@@ -4681,6 +4681,57 @@ describe('ワークフロー（run_workflow）', () => {
     expect(jsonOf<{ stopped: boolean }>(await control.handle(PARENT, 'stop_workflow', { run_id: started.run_id })).stopped).toBe(false);
   });
 
+  it('起動の材料: plan の呼び出し元は manual、isolation の worktree は元のリポジトリから、worktree の呼び出し元は自分のフォルダで', async () => {
+    host.modes.set(PARENT, 'plan');
+    const script = "export const meta = { name: 'w', description: 'd' }\nreturn await parallel([() => agent('in place'), () => agent('isolated', { isolation: 'worktree' })])";
+    const started = jsonOf<{ run_id: string }>(await control.handle(PARENT, 'run_workflow', { script }));
+    await until(() => host.created.length === 2);
+    expect(host.created.map((c) => [c.worktree, c.cwd, c.options.mode])).toEqual([
+      [false, repo, 'manual'],
+      [true, repo, 'manual'],
+    ]);
+    await control.handle(PARENT, 'stop_workflow', { run_id: started.run_id });
+    await ended(started.run_id);
+    // worktree の子から動かすと、エージェントはその worktree のフォルダで動く
+    const wt = `${repo}/.claude/worktrees/tc-z`;
+    host.add(CHILD, wt, { parentId: PARENT, worktree: { name: 'tc-z', branch: 'b', root: repo, preparing: null } });
+    host.transcripts.set(CHILD, join(root, 'project', 'conv-2.jsonl'));
+    const child = jsonOf<{ run_id: string }>(await control.handle(CHILD, 'run_workflow', { script: "export const meta = { name: 'c', description: 'd' }\nreturn await agent('x')" }));
+    await until(() => host.created.length === 3);
+    expect(host.created[2]).toMatchObject({ cwd: wt, parentId: CHILD, options: { mode: 'manual' } });
+    // ほかのセッションの実行は、読めず止められない
+    expect(textOf(await control.handle(PARENT, 'get_workflow', { run_id: child.run_id }))).toContain('No workflow run');
+    expect(textOf(await control.handle(PARENT, 'stop_workflow', { run_id: child.run_id }))).toContain('No workflow run');
+    await control.handle(CHILD, 'stop_workflow', { run_id: child.run_id });
+  });
+
+  it('結果の読み方: 作業する前に手が空いた・結果がまだ無いときは待つ。失敗の文が無ければ subtype を、文が無い応答は空の文を返す', async () => {
+    const script = "export const meta = { name: 'v', description: 'd' }\nreturn await parallel([() => agent('one'), () => agent('two')])";
+    const started = jsonOf<{ run_id: string }>(await control.handle(PARENT, 'run_workflow', { script }));
+    await until(() => agentsOf().length === 2);
+    const [a, b] = agentsOf();
+    // 起動のあと、作業の前に手が空いた（起動を終えただけ）
+    host.set(a.id, 'idle');
+    // 作業したが、まだ結果が無い
+    host.set(b.id, 'working');
+    host.set(b.id, 'idle');
+    // 質問で止まったら待つ
+    host.set(a.id, 'working');
+    host.set(a.id, 'question');
+    expect(jsonOf<{ status: string }>(await control.handle(PARENT, 'get_workflow', { run_id: started.run_id })).status).toBe('running');
+    finish(a.id, { error: true, text: null, subtype: 'error_max_turns' });
+    finish(b.id, { text: null });
+    expect((await ended(started.run_id)).result).toEqual([null, '']);
+  });
+
+  it('会話ログがまだ無いセッション・相対パス・無いファイルでは動かさない', async () => {
+    expect(textOf(await control.handle(PARENT, 'run_workflow', { script_path: 'flow.js' }))).toContain('absolute path');
+    expect(textOf(await control.handle(PARENT, 'run_workflow', { script_path: join(repo, 'missing.js') }))).toContain('Script not found');
+    expect(textOf(await control.handle(PARENT, 'run_workflow', { script: 3 }))).toContain('non-empty string');
+    host.transcripts.delete(PARENT);
+    expect(textOf(await control.handle(PARENT, 'run_workflow', { script: "export const meta = { name: 'a', description: 'b' }" }))).toContain('transcript of this session');
+  });
+
   it('名前でスクリプトを探す。孫・ワークフローのエージェントからは動かせない。引数の誤りは断る', async () => {
     mkdirSync(join(repo, '.claude', 'workflows'), { recursive: true });
     writeFileSync(join(repo, '.claude', 'workflows', 'flow.js'), "export const meta = { name: 'saved-flow', description: 'd' }\nreturn args.x * 2");

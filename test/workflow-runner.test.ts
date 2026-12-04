@@ -315,3 +315,66 @@ describe('実行の細かいところ', () => {
   });
 });
 
+describe('スクリプトの書き間違い', () => {
+  const errorOf = async (body: string, extra: Partial<RunOptions> = {}) => {
+    const { run } = runner(`${META}${body}`, (r) => ({ failed: false, value: r.task, toolsUsed: ['Bash'] }), extra);
+    run.start();
+    return (await run.finished()).error;
+  };
+
+  it('parallel・pipeline・agent・schema の渡し方の誤りは、実行の失敗として返す', async () => {
+    expect(await errorOf('return await parallel(1)')).toContain('parallel() takes an array');
+    expect(await errorOf('return await pipeline(1)')).toContain('pipeline() takes an array');
+    expect(await errorOf('return await parallel(new Array(5000).fill(1))')).toContain('at most 4096');
+    expect(await errorOf('return await pipeline(new Array(5000).fill(1))')).toContain('at most 4096');
+    expect(await errorOf("return await agent('  ')")).toContain('needs a prompt');
+    expect(await errorOf('return await agent(3)')).toContain('needs a prompt');
+    expect(await errorOf("return await agent('x', { schema: { type: 'object', properties: {}, required: 'a' } })")).toContain('required must be an array');
+    expect(await errorOf("return await agent('x', { schema: { type: 'object', properties: { a: {} }, required: ['a', 'b'] } })")).toContain('do not exist: b');
+    expect(await errorOf('throw new Error("boom")')).toBe('boom');
+  });
+
+  it('parallel の関数でない要素はそのまま返す。pipeline の関数でない段は、その要素を null にする', async () => {
+    const { run } = runner(`${META}return [await parallel([1, () => agent('a')]), await pipeline([1], 2)]`, (r) => ({ failed: false, value: r.task, toolsUsed: ['Bash'] }));
+    run.start();
+    expect((await run.finished()).result).toEqual([[1, 'a'], [null]]);
+  });
+
+  it('workflow() は scriptPath でも選べる。中の phase() は外の phase を変えず、中からの workflow() は断る', async () => {
+    const child = join(root, 'child2.js');
+    writeFileSync(child, "export const meta = { name: 'c2', description: 'c' }\nphase('inner')\nconst r = await agent('in')\ntry { await workflow('x') } catch (e) { return r + ':' + e.message }");
+    const { run, dir } = runner(`${META}phase('Outer')\nconst r = await workflow({ scriptPath: ${JSON.stringify(child)} })\nconst after = await agent('after')\nreturn [r, after]`, (r) => ({ failed: false, value: r.task, toolsUsed: ['Bash'] }));
+    run.start();
+    const view = await run.finished();
+    expect(view.result).toEqual(['in:workflow() can be nested only one level deep.', 'after']);
+    expect(view.agents.map((a) => a.phase)).toEqual(['▸ c2', 'Outer']);
+    // 使ったツールも記録に書く
+    expect(lines(join(dir, 'journal.jsonl')).find((e) => e.type === 'result')).toMatchObject({ toolsUsed: ['Bash'] });
+    expect(await errorOf('return await workflow(42)')).toContain('Unknown workflow: 42');
+  });
+
+  it('始める前の finished() は投げる。終わったあとの stop() は何もしない。止めたあとの agent() は失敗する', async () => {
+    const { run } = runner(`${META}return 1`, () => ({ failed: false, value: 1 }));
+    expect(() => run.finished()).toThrow('not started');
+    run.start();
+    await run.finished();
+    run.stop();
+    expect(run.snapshot().status).toBe('completed');
+    const late = runner(`${META}await parallel([() => agent('a')])\nreturn await agent('b')`, () => ({ failed: false, value: 1 }));
+    const never: RunOptions['spawn'] = async () => {
+      let cancel = () => {};
+      const done = new Promise<AgentOutcome>((resolve) => {
+        cancel = () => resolve({ failed: true, reason: 'stopped' });
+      });
+      return { sessionId: 's', transcript: null, done, cancel };
+    };
+    (late.run as unknown as { options: RunOptions }).options.spawn = never;
+    late.run.start();
+    await new Promise((r) => setTimeout(r, 5));
+    late.run.stop();
+    const view = await late.run.finished();
+    expect(view.status).toBe('killed');
+    expect(view.error).toBe('Workflow aborted');
+  });
+});
+
