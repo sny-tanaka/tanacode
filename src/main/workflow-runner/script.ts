@@ -129,6 +129,8 @@ const DETERMINISM_GUARD = `
 })();
 `;
 
+// スクリプトが投げたものの文。vm の文脈の Error は別の Error なので、instanceof では見分けず、message を読む
 export function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  const message = error && typeof error === 'object' ? (error as { message?: unknown }).message : undefined;
+  return typeof message === 'string' ? message : String(error);
 }
