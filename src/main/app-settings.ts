@@ -1,5 +1,6 @@
 import { AUTO_COMPACT_PERCENTS, DEFAULT_AUTO_COMPACT_PERCENT } from '@shared/optimized-compact';
 import { AWAY_WAIT_MINUTES, DEFAULT_AWAY_WAIT_MINUTES } from '@shared/away-mode';
+import { ARCHIVE_RETENTION_DAYS, DEFAULT_ARCHIVE_RETENTION_DAYS } from '@shared/archive-retention';
 import { copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { isLanguageSetting, type LanguageSetting } from '@shared/i18n';
@@ -32,6 +33,7 @@ export type StoredSettingsFile = { id: string; name: string; path: string };
 // terminalControl: Claude に人のターミナルを使わせるか（起動する Claude Code に、ターミナルの MCP サーバーを足すか）/
 // autoCompactPercent: 最適化圧縮を自動で始める大きさ（コンテキストの割合。40・60・80）/
 // awayWaitMinutes: 離席モードで、人に回った許可の確認・質問の答えを待つ時間（分。@shared/away-mode）/
+// archiveRetentionDays: アーカイブしたセッションを、自動で一覧から削除するまでの日数（0 は削除しない。@shared/archive-retention）/
 // usageLimitResume: 利用枠で止まったセッションに、枠が戻ったら続きを頼む予約を入れるか（usage-limit-resume.ts）/
 // prompts: tanacode が人の代わりに Claude に送る文のうち、利用者が変えた欄（アプリ全体で 1 つ。既定のプロファイルの設定のファイルに置く。shared/prompts.ts）/
 // language: 画面の言語（system は Mac の言語の設定に合わせる）/
@@ -56,6 +58,7 @@ type Values = {
   terminalControl: boolean;
   autoCompactPercent: number;
   awayWaitMinutes: number;
+  archiveRetentionDays: number;
   usageLimitResume: boolean;
   prompts: CustomPrompts;
   language: LanguageSetting;
@@ -184,6 +187,15 @@ export class AppSettings {
 
   setAwayWaitMinutes(minutes: number): void {
     this.update({ awayWaitMinutes: minutes });
+  }
+
+  // アーカイブを自動で削除するまでの日数（0 は削除しない）
+  archiveRetentionDays(): number {
+    return this.values.archiveRetentionDays;
+  }
+
+  setArchiveRetentionDays(days: number): void {
+    this.update({ archiveRetentionDays: days });
   }
 
   setChecklistControlEnabled(on: boolean): void {
@@ -323,6 +335,7 @@ function load(file: string): Values {
       terminalControl?: unknown;
       autoCompactPercent?: unknown;
       awayWaitMinutes?: unknown;
+      archiveRetentionDays?: unknown;
       usageLimitResume?: unknown;
       prompts?: unknown;
       language?: unknown;
@@ -348,6 +361,7 @@ function load(file: string): Values {
       terminalControl: data.terminalControl !== false,
       autoCompactPercent: (AUTO_COMPACT_PERCENTS as readonly unknown[]).includes(data.autoCompactPercent) ? (data.autoCompactPercent as number) : DEFAULT_AUTO_COMPACT_PERCENT,
       awayWaitMinutes: (AWAY_WAIT_MINUTES as readonly unknown[]).includes(data.awayWaitMinutes) ? (data.awayWaitMinutes as number) : DEFAULT_AWAY_WAIT_MINUTES,
+      archiveRetentionDays: (ARCHIVE_RETENTION_DAYS as readonly unknown[]).includes(data.archiveRetentionDays) ? (data.archiveRetentionDays as number) : DEFAULT_ARCHIVE_RETENTION_DAYS,
       usageLimitResume: data.usageLimitResume !== false,
       prompts: customPromptsOf(data.prompts),
       language: isLanguageSetting(data.language) ? data.language : 'system',
@@ -356,7 +370,7 @@ function load(file: string): Values {
       remoteRegistrationsSeq: typeof data.remoteRegistrationsSeq === 'number' && Number.isSafeInteger(data.remoteRegistrationsSeq) && data.remoteRegistrationsSeq >= 0 ? data.remoteRegistrationsSeq : 0,
     };
   } catch {
-    return { notifications: true, plainNotices: true, updateCheck: true, updateOnQuit: true, settingsFiles: [], browserControl: true, browserHosts: [], credentialLinks: [], sessionsControl: true, sessionsStartConfirm: true, toolPermissions: {}, parentAskRules: false, checklistControl: true, walkthroughControl: true, terminalControl: true, autoCompactPercent: DEFAULT_AUTO_COMPACT_PERCENT, awayWaitMinutes: DEFAULT_AWAY_WAIT_MINUTES, usageLimitResume: true, prompts: {}, language: 'system', profilesMerged: false, remote: { ...DEFAULT_REMOTE_SETTINGS }, remoteRegistrationsSeq: 0 };
+    return { notifications: true, plainNotices: true, updateCheck: true, updateOnQuit: true, settingsFiles: [], browserControl: true, browserHosts: [], credentialLinks: [], sessionsControl: true, sessionsStartConfirm: true, toolPermissions: {}, parentAskRules: false, checklistControl: true, walkthroughControl: true, terminalControl: true, autoCompactPercent: DEFAULT_AUTO_COMPACT_PERCENT, awayWaitMinutes: DEFAULT_AWAY_WAIT_MINUTES, archiveRetentionDays: DEFAULT_ARCHIVE_RETENTION_DAYS, usageLimitResume: true, prompts: {}, language: 'system', profilesMerged: false, remote: { ...DEFAULT_REMOTE_SETTINGS }, remoteRegistrationsSeq: 0 };
   }
 }
 

@@ -21,6 +21,7 @@ import {
 import { classifyLine, type ConversationEntry, type KnownEntry } from '@shared/transcript-line';
 import type { UnknownEvent } from '@shared/unknown-event';
 import { bracketedPaste, stripControlChars } from '@shared/paste';
+import { expiredArchives } from '@shared/archive-retention';
 import { t, type MessageKey } from '@shared/i18n';
 import type { CarriedTask } from '@shared/optimized-compact';
 import type { UsageLimitStop } from '@shared/usage-limit';
@@ -777,6 +778,24 @@ export class SessionManager {
     return removal;
   }
 
+  // 古いアーカイブを片付ける（アプリの定期の片付けから呼ぶ）。days 日より前に最後に動いたアーカイブを、一覧から削除する
+  // （送受信の控えなども消える。worktree は消さない。days が 0 なら削除しない）。前のバージョンが残した、アーカイブの
+  // コマンド・モデルの一覧の控えも捨てる。消したセッションの ID を返す
+  async pruneArchived(days: number, now = Date.now()): Promise<string[]> {
+    for (const record of this.store.all()) {
+      if (record.archived && record.claudeInit) this.store.update(record.id, { claudeInit: null });
+    }
+    const expired = expiredArchives(this.store.all(), days, now).filter((id) => !this.runtimes.has(id));
+    for (const id of expired) {
+      try {
+        await this.remove(id, { removeWorktree: false });
+      } catch (error) {
+        console.error('古いアーカイブを削除できませんでした', id, error);
+      }
+    }
+    return expired;
+  }
+
   // 最近使ったセッションのフォルダ（裏で Claude Code を起動するときに使う。信頼済みなので確認が出ない）
   recentCwd(): string {
     return this.list().find((s) => !s.archived)?.cwd ?? this.list()[0]?.cwd ?? homedir();
@@ -907,7 +926,8 @@ export class SessionManager {
     if (rt?.watched) this.watchers.release(rt.watched);
     if (rt) this.watchFolders(rt, []);
     if (this.runtimes.get(id) === rt) this.runtimes.delete(id);
-    this.store.update(id, { archived: true });
+    // コマンド・モデルの一覧の控え（1 つ 30KB ほど）は、アーカイブしたセッションには要らない（戻して起動すれば、取り直す）
+    this.store.update(id, { archived: true, claudeInit: null });
     // フォルダが残っているかは、見直す
     this.leftFolders.delete(id);
     this.emitSessions();
