@@ -1,4 +1,4 @@
-import { createCipheriv, createECDH, createHmac, createPrivateKey, createPublicKey, randomBytes, sign, type KeyObject } from 'node:crypto';
+import { createCipheriv, createECDH, createHmac, createPrivateKey, createPublicKey, randomBytes, sign, type ECDH, type KeyObject } from 'node:crypto';
 
 // Web Push（Issue #464。スマホの画面を閉じている間の通知）。外の部品は使わず、Node の暗号の機能だけで書く（決めたこと）。
 // - 本文の暗号化: RFC 8291（aes128gcm。RFC 8188 の形）。受け取る側（スマホのブラウザ）の公開鍵と auth で暗号化するので、
@@ -17,14 +17,25 @@ export type VapidKeys = { publicKey: string; privateKey: string };
 export function createVapidKeys(): VapidKeys {
   const ecdh = createECDH('prime256v1');
   ecdh.generateKeys();
-  return { publicKey: b64url(ecdh.getPublicKey()), privateKey: b64url(ecdh.getPrivateKey()) };
+  return vapidKeysOf(ecdh);
+}
+
+// ECDH の鍵から VAPID の鍵を作る。getPrivateKey() は先頭の 0 のバイトを削って返す（256 回に 1 回ほど 31 バイト以下になる）ので、32 バイトにそろえる
+export function vapidKeysOf(ecdh: ECDH): VapidKeys {
+  return { publicKey: b64url(ecdh.getPublicKey()), privateKey: b64url(scalar32(ecdh.getPrivateKey())) };
+}
+
+// P-256 の秘密の値を、先頭を 0 で埋めて 32 バイトにする（JWK の d は 32 バイトと決まっている。RFC 7518 6.2.2.1）
+function scalar32(value: Buffer): Buffer {
+  return value.length >= 32 ? value : Buffer.concat([Buffer.alloc(32 - value.length), value]);
 }
 
 // 秘密の値と公開鍵から、署名に使う鍵を作る
 function signingKey(keys: VapidKeys): KeyObject {
   const point = fromB64url(keys.publicKey);
   return createPrivateKey({
-    key: { kty: 'EC', crv: 'P-256', d: keys.privateKey, x: b64url(point.subarray(1, 33)), y: b64url(point.subarray(33, 65)) },
+    // 前のバージョンが 31 バイト以下で保存した秘密の値も、32 バイトにそろえて読む
+    key: { kty: 'EC', crv: 'P-256', d: b64url(scalar32(fromB64url(keys.privateKey))), x: b64url(point.subarray(1, 33)), y: b64url(point.subarray(33, 65)) },
     format: 'jwk',
   });
 }

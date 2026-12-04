@@ -10,6 +10,7 @@ import {
   pushPayload,
   sendPush,
   vapidAuthorization,
+  vapidKeysOf,
   VAPID_SUBJECT,
 } from '../src/main/web-push';
 
@@ -88,6 +89,23 @@ describe('VAPID', () => {
     const publicKey = createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: point.subarray(1, 33).toString('base64url'), y: point.subarray(33).toString('base64url') }, format: 'jwk' });
     expect(verify('sha256', Buffer.from(`${match[1]}.${match[2]}`), { key: publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(match[3], 'base64url'))).toBe(true);
     expect(isValidP256Point('AAAA')).toBe(false);
+  });
+
+  it('秘密の値は、先頭が 0 のバイトでも 32 バイトで持つ。前のバージョンが短く保存した値でも署名できる', () => {
+    // getPrivateKey() が先頭の 0 を削って 31 バイトで返す鍵
+    const ecdh = createECDH('prime256v1');
+    ecdh.setPrivateKey(Buffer.concat([Buffer.alloc(1), Buffer.alloc(31, 7)]));
+    expect(ecdh.getPrivateKey()).toHaveLength(31);
+    const keys = vapidKeysOf(ecdh);
+    const scalar = Buffer.from(keys.privateKey, 'base64url');
+    expect(scalar).toHaveLength(32);
+    expect(scalar.subarray(1)).toEqual(ecdh.getPrivateKey());
+    const point = Buffer.from(keys.publicKey, 'base64url');
+    const publicKey = createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: point.subarray(1, 33).toString('base64url'), y: point.subarray(33).toString('base64url') }, format: 'jwk' });
+    for (const stored of [keys, { ...keys, privateKey: ecdh.getPrivateKey().toString('base64url') }]) {
+      const match = /^vapid t=([^.]+)\.([^.]+)\.([^,]+), k=/.exec(vapidAuthorization(subscription.endpoint, stored, Date.UTC(2026, 10, 26)))!;
+      expect(verify('sha256', Buffer.from(`${match[1]}.${match[2]}`), { key: publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(match[3], 'base64url'))).toBe(true);
+    }
   });
 });
 
