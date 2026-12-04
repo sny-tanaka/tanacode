@@ -419,6 +419,8 @@ describe('/compact と /clear', () => {
     pipe.emit({ type: 'conversation_reset', session_id: app.claudeId(id), uuid: 'r1' });
     app.finish(id, { num_turns: 0, terminal_reason: null });
     await app.waitFor('量を空にする', () => app.statusLineInfos.get(id)?.context === null);
+    // 上限は残す（会話ログの量から割合を見積もるのに使う）
+    expect(app.statusLineInfos.get(id)?.contextLimit).toBe(200_000);
     await app.waitFor('/clear のターンの終わり', () => app.manager.stateOf(id) === 'idle');
     // 使用量は、ターンの終わりにその場で聞く
     expect(asked()).toBe(before);

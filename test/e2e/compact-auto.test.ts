@@ -138,7 +138,8 @@ describe('最適化圧縮を自動で始める', () => {
     await toggle().waitFor();
     const meter = app.page.locator('.claude-header .context-meter-value');
     await meter.filter({ hasText: /\d+% · 20/ }).waitFor();
-    // はじめは会話ログの使用量からの見積もり（上限 20 万）で出て、statusLine が届くと正確な上限に変わる。落ち着くのを待つ
+    // はじめは会話ログの使用量からの見積もり（上限 20 万）で出て、Claude Code の上限（get_context_usage）が届くと正確な上限に変わる。落ち着くのを待つ。
+    // 上限はモデルだけでは決まらない（Claude Code 2.1.334 から、最初は 100 万で、1 ターン目のあとから 40 万（autoWindow）になる）
     for (let before = ''; ; ) {
       await sleep(1500);
       const now = (await meter.textContent()) ?? '';
@@ -146,7 +147,7 @@ describe('最適化圧縮を自動で始める', () => {
       before = now;
     }
     limit = Math.round(20_000 / (Number(/(\d+)%/.exec((await meter.textContent()) ?? '')?.[1]) / 100));
-    expect([200_000, 1_000_000]).toContain(limit);
+    expect([200_000, 400_000, 1_000_000]).toContain(limit);
     expect(await toggle().getAttribute('aria-checked')).toBe('true');
     expect(await toggle().getAttribute('data-tip')).toContain('コンテキストが 80% を超えたら');
     await sleep(1500);
