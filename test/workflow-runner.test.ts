@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync, lstatSync, readlinkSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { agentPrompt, callKey, journalResults, WorkflowRunner, type AgentOutcome, type AgentRequest, type RunOptions } from '../src/main/workflow-runner/runner';
+import { agentPrompt, callKey, journalResults, workflowRunOf, WorkflowRunner, type AgentOutcome, type AgentRequest, type RunOptions } from '../src/main/workflow-runner/runner';
 import { parseScript, ScriptError } from '../src/main/workflow-runner/script';
 import { parseDefinition, structuredAgentOverride } from '../src/main/workflow-runner/agent-definition';
 import { mkdirSync } from 'node:fs';
@@ -237,6 +237,81 @@ describe('エージェント定義の上書き（schema のときの StructuredO
     expect(structuredAgentOverride('has', [project, profile])).toBeNull();
     expect(structuredAgentOverride('Explore', [project, profile])).toBeNull();
     expect(parseDefinition('no frontmatter')).toBeNull();
+  });
+});
+
+describe('実行の細かいところ', () => {
+  it('args は値のまま。JSON の文字列は読んで渡し、読めない文字列はそのまま。budget は目安なし', async () => {
+    for (const [args, expected] of [
+      ['{"x":1}', { x: 1 }],
+      ['not json', 'not json'],
+      [{ y: 2 }, { y: 2 }],
+    ] as const) {
+      const { run } = runner(`${META}return [args, budget.total, budget.spent(), budget.remaining()]`, () => ({ failed: false, value: null }), { args });
+      run.start();
+      expect((await run.finished()).result).toEqual([expected, null, 0, Infinity]);
+    }
+  });
+
+  it('セッションを起動できなかった agent() は null。止めたあとの agent() は失敗する', async () => {
+    const { run } = runner(`${META}return await agent('x')`, () => ({ failed: false, value: 1 }), {
+      spawn: async () => {
+        throw new Error('no room');
+      },
+    });
+    run.start();
+    const view = await run.finished();
+    expect(view.result).toBeNull();
+    expect(view.agents[0].state).toBe('failed');
+    // 並列数の上限で待っている間に止めた agent() は、起動せずに stopped
+    const waiting = runner(`${META}return await parallel([() => agent('a'), () => agent('b'), () => agent('c')])`, () => ({ failed: false, value: 1 }), { concurrency: 1 });
+    waiting.run.start();
+    await new Promise((r) => setTimeout(r, 1));
+    waiting.run.stop();
+    const stopped = await waiting.run.finished();
+    expect(stopped.status).toBe('killed');
+    expect(stopped.agents.filter((a) => a.state === 'stopped').length).toBeGreaterThan(0);
+    expect(waiting.fake.requests.length).toBeLessThan(3);
+  });
+
+  it('meta の中のコメント・エスケープした引用符は読み飛ばす。閉じていない meta・文字列、本体の構文の誤りは断る', async () => {
+    expect(parseScript("export const meta = { // a } b\n name: 'x', /* } */ description: 'it\\'s' }\nreturn 1").meta).toMatchObject({ name: 'x', description: "it's" });
+    expect(() => parseScript("export const meta = { name: 'x', description: 'd'")).toThrow('not closed');
+    expect(() => parseScript("export const meta = { name: 'x, description: 'd' }")).toThrow(ScriptError);
+    expect(() => parseScript('export const meta = { name: 1, // x')).toThrow('not closed');
+    expect(() => parseScript('export const meta = { name: 1, /* x')).toThrow('not closed');
+    const { run } = runner(`${META}return (`, () => ({ failed: false, value: 1 }));
+    run.start();
+    expect((await run.finished()).error).toContain('syntax error');
+  });
+
+  it('記録を書けなくても、実行は続ける', async () => {
+    const blocker = join(root, 'blocker');
+    writeFileSync(blocker, 'x');
+    const { run } = runner(`${META}return await agent('x')`, () => ({ failed: false, value: 1 }), { transcriptDir: join(blocker, 'dir'), recordFile: join(blocker, 'r.json') });
+    expect(() => run.start()).toThrow();
+    const ok = runner(`${META}return await agent('x')`, () => ({ failed: false, value: 1 }), { recordFile: join(blocker, 'r.json') });
+    ok.run.start();
+    expect((await ok.run.finished()).result).toBe(1);
+  });
+
+  it('画面に出す形: killed は stopped、前の結果を使ったエージェントは done', () => {
+    const view = {
+      runId: 'wf_1', name: 'n', description: 'd', status: 'killed' as const, phases: [{ title: 'A', detail: 'x' }, { title: 'B' }],
+      agents: [{ agentId: 'a', sessionId: null, label: 'L', phase: 'A', state: 'cached' as const, startSeq: 0, endSeq: 1 }],
+      logs: [], startedAt: 10, endedAt: 25, result: null, error: null, transcriptDir: '/t', scriptPath: '/s',
+    };
+    expect(workflowRunOf(view)).toMatchObject({ status: 'stopped', durationMs: 15, phases: [{ title: 'A', detail: 'x' }, { title: 'B', detail: null }], agents: [{ label: 'L', state: 'done' }] });
+    expect(workflowRunOf({ ...view, status: 'running', endedAt: null }).durationMs).toBeNull();
+  });
+
+  it('定義を探すとき、名前の違う・頭書きの無いファイルは飛ばす', () => {
+    const dir = join(root, 'agents-mixed');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'a.md'), 'plain text');
+    writeFileSync(join(dir, 'b.md'), '---\nname: other\ntools: Read\n---\nx');
+    writeFileSync(join(dir, 'c.md'), '---\nname: target\ntools: Read\ndisallowedTools: Write\n---\nbody');
+    expect(structuredAgentOverride('target', [join(root, 'missing'), dir])).toEqual({ target: { description: 'target', prompt: 'body', tools: ['Read', 'StructuredOutput'], disallowedTools: ['Write'] } });
   });
 });
 

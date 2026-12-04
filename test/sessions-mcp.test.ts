@@ -4634,6 +4634,53 @@ describe('ワークフロー（run_workflow）', () => {
     await until(() => host.submitted.some((s) => s.id === PARENT && s.text.includes('been stopped')));
   });
 
+  it('再開: 前の実行の記録から、変わっていない呼び出しは前の結果を返す。動いている実行・知らない実行・形の違う ID は断る', async () => {
+    const script = "export const meta = { name: 'r', description: 'd' }\nconst a = await agent('first')\nconst b = await agent('second ' + args.v)\nreturn [a, b]";
+    const first = jsonOf<{ run_id: string; script_path: string }>(await control.handle(PARENT, 'run_workflow', { script, args: { v: 1 } }));
+    await until(() => agentsOf().length === 1);
+    expect(textOf(await control.handle(PARENT, 'run_workflow', { resume_from_run_id: first.run_id }))).toContain('still running');
+    finish(agentsOf()[0].id, { text: 'A' });
+    await until(() => agentsOf().length === 2);
+    finish(agentsOf()[1].id, { text: 'B1' });
+    expect((await ended(first.run_id)).result).toEqual(['A', 'B1']);
+    // args を変えて再開: first は前の結果、second は動かし直す
+    const second = jsonOf<{ run_id: string }>(await control.handle(PARENT, 'run_workflow', { resume_from_run_id: first.run_id, script_path: first.script_path, args: { v: 2 } }));
+    expect(second.run_id).toBe(first.run_id);
+    await until(() => agentsOf().length === 3);
+    expect(host.submitted.find((m) => m.id === agentsOf()[2].id)!.text).toContain('second 2');
+    finish(agentsOf()[2].id, { text: 'B2' });
+    expect((await ended(first.run_id)).result).toEqual(['A', 'B2']);
+    expect(textOf(await control.handle(PARENT, 'run_workflow', { resume_from_run_id: 'wf_unknown1' }))).toContain('No earlier run');
+    expect(textOf(await control.handle(PARENT, 'run_workflow', { resume_from_run_id: 'bad id' }))).toContain('Not a run ID');
+  });
+
+  it('エージェントのセッションが終わった・消えた・最初の発言を送れなかったら、その agent() は null', async () => {
+    const script = "export const meta = { name: 'e', description: 'd' }\nreturn await parallel([1,2].map(i => () => agent('job ' + i)))";
+    host.submitWhenReady = async (id: string, text: WaitingText) => {
+      host.submitted.push({ id, text: String(text) });
+      if (String(text).includes('job 2')) throw new Error('start timed out');
+    };
+    const started = jsonOf<{ run_id: string }>(await control.handle(PARENT, 'run_workflow', { script }));
+    await until(() => agentsOf().length === 2);
+    host.set(agentsOf()[0].id, 'exited');
+    const view = await ended(started.run_id);
+    expect(view.result).toEqual([null, null]);
+    expect(view.agents.map((a) => a.state)).toEqual(['failed', 'failed']);
+  });
+
+  it('get_workflow: run_id を省くと一覧。知らない実行は断り、長い結果は切る。終わった実行は止めない', async () => {
+    const script = "export const meta = { name: 'big', description: 'd' }\nreturn 'x'.repeat(5000)";
+    const started = jsonOf<{ run_id: string }>(await control.handle(PARENT, 'run_workflow', { script }));
+    await ended(started.run_id);
+    expect(jsonOf<{ runs: { run_id: string; status: string }[] }>(await control.handle(PARENT, 'get_workflow', {})).runs).toEqual([{ run_id: started.run_id, name: 'big', status: 'completed', agents: 0 }]);
+    const cut = jsonOf<{ result: string; result_truncated: number }>(await control.handle(PARENT, 'get_workflow', { run_id: started.run_id, max_result_chars: 1000 }));
+    expect(cut.result_truncated).toBe(5002);
+    expect(cut.result.length).toBeLessThan(1100);
+    expect(textOf(await control.handle(PARENT, 'get_workflow', { run_id: 'wf_nope00' }))).toContain('No workflow run');
+    expect(textOf(await control.handle(PARENT, 'stop_workflow', { run_id: 'wf_nope00' }))).toContain('No workflow run');
+    expect(jsonOf<{ stopped: boolean }>(await control.handle(PARENT, 'stop_workflow', { run_id: started.run_id })).stopped).toBe(false);
+  });
+
   it('名前でスクリプトを探す。孫・ワークフローのエージェントからは動かせない。引数の誤りは断る', async () => {
     mkdirSync(join(repo, '.claude', 'workflows'), { recursive: true });
     writeFileSync(join(repo, '.claude', 'workflows', 'flow.js'), "export const meta = { name: 'saved-flow', description: 'd' }\nreturn args.x * 2");

@@ -122,11 +122,6 @@ export class WorkflowControl {
     return true;
   }
 
-  // 呼び出し元のセッションが終わった（アーカイブ・削除）。動いている実行を止める
-  stopAllOf(callerId: string): void {
-    for (const entry of this.runs.values()) if (entry.caller === callerId) entry.runner.stop();
-  }
-
   // エージェントのセッションの状態が変わった。作業のあとに手が空いたら、ターンの結果を読んで返す
   stateChanged(id: string, state: SessionState | null): void {
     const pending = this.pending.get(id);

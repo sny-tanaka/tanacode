@@ -412,6 +412,11 @@ describe('tanacode の run_workflow', () => {
     feed(router, assistant([toolUse('toolu_bad', 'mcp__tanacode-sessions__run_workflow', {})]));
     feed(router, result('toolu_bad', 'Pass script, script_path or name.', undefined, true));
     expect(workflows.linkExternal).toHaveBeenCalledTimes(1);
+    // 結果が JSON でない・run_id が無いものは結ばない
+    feed(router, assistant([toolUse('toolu_odd', 'mcp__tanacode-sessions__run_workflow', {}), toolUse('toolu_none', 'mcp__tanacode-sessions__run_workflow', {})]));
+    feed(router, result('toolu_odd', 'not json'));
+    feed(router, result('toolu_none', JSON.stringify({ status: 'running' })));
+    expect(workflows.linkExternal).toHaveBeenCalledTimes(1);
   });
 });
 
