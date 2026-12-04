@@ -1345,6 +1345,7 @@ describe('メニュー', () => {
       'usageLimitResume',
       'autoCompactPercent',
       'awayWait',
+      'archiveRetention',
       'prompts',
       'separator',
       'language',
@@ -1744,7 +1745,7 @@ describe('メニュー', () => {
     expect(popup.webContents.sent).toEqual([]);
   });
 
-  it('「自動で最適化圧縮する大きさ」「離席モードで答えを待つ時間」: 選んだものを設定に保存し、チェックを移す', async () => {
+  it('「自動で最適化圧縮する大きさ」「離席モードで答えを待つ時間」「古いアーカイブを自動で削除」: 選んだものを設定に保存し、チェックを移す', async () => {
     await boot();
     const checked = (id: string) => menuItem(id).submenu!.filter((i) => i.checked).map((i) => i.id);
     expect(checked('autoCompactPercent')).toEqual(['autoCompactPercent-80']);
@@ -1754,6 +1755,15 @@ describe('メニュー', () => {
     expect(savedSettings()).toMatchObject({ autoCompactPercent: 60, awayWaitMinutes: 15 });
     expect(checked('autoCompactPercent')).toEqual(['autoCompactPercent-60']);
     expect(checked('awayWait')).toEqual(['awayWait-15']);
+    // 古いアーカイブを自動で削除するまでの日数（既定は 30 日）
+    expect(checked('archiveRetention')).toEqual(['archiveRetention-30']);
+    menuItem('archiveRetention-7').click?.({});
+    // 選んだら、その日数ですぐ片付ける
+    expect(manager().pruneArchived.mock.calls.at(-1)).toEqual([7]);
+    menuItem('archiveRetention-0').click?.({});
+    expect(savedSettings()).toMatchObject({ archiveRetentionDays: 0 });
+    expect(checked('archiveRetention')).toEqual(['archiveRetention-0']);
+    expect(menuItem('archiveRetention').submenu!.map((i) => i.label)).toEqual(['7 日動かなかったら', '30 日動かなかったら', '90 日動かなかったら', '削除しない']);
   });
 
   it('メニューの項目の名前（日本語と英語）', async () => {
@@ -1771,6 +1781,7 @@ describe('メニュー', () => {
       '利用枠で止まったら、戻ったときに自動で再開する',
       '自動で最適化圧縮する大きさ',
       '離席モードで答えを待つ時間',
+      '古いアーカイブを自動で削除',
       'Claude に送る文…',
       '言語（Language）',
     ]);
@@ -1784,6 +1795,7 @@ describe('メニュー', () => {
       'Resume Automatically When the Usage Limit Resets',
       'Auto Optimized Compact At',
       'Away Mode Wait Time',
+      'Delete Old Archives Automatically',
       'Messages Sent to Claude…',
       'Language',
     ]);

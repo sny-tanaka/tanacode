@@ -421,6 +421,7 @@ export const githubModule = {
 
 const SessionManager = fakeClass('SessionManager', {
   list: () => [],
+  pruneArchived: async () => [],
   markRead: () => undefined,
   create: echo('manager.create'),
   createInWorktree: echo('manager.createInWorktree'),

@@ -38,6 +38,7 @@ import { applyPromptChanges, promptChangesOf, type PromptChanges } from '@shared
 import { checkCopyRequest, checkOp, unreadCount } from '@shared/checklist';
 import { AUTO_COMPACT_PERCENTS, IDLE_COMPACT_STATUS } from '@shared/optimized-compact';
 import { AWAY_WAIT_MINUTES } from '@shared/away-mode';
+import { ARCHIVE_RETENTION_DAYS } from '@shared/archive-retention';
 import { draftWalkthroughComment, postWalkthroughComment, type CommentDeps } from './walkthrough-github';
 import { commentOnPullRequest, pullRequestsOf } from './github';
 import { AppUpdateMonitor } from './app-update';
@@ -1532,6 +1533,17 @@ function buildMenu(): void {
             })),
           },
           {
+            id: 'archiveRetention',
+            label: t('main.menu.archiveRetention'),
+            submenu: ARCHIVE_RETENTION_DAYS.map((days) => ({
+              id: `archiveRetention-${days}`,
+              label: days === 0 ? t('main.menu.archiveRetentionNever') : t('main.menu.archiveRetentionDays', { count: days }),
+              type: 'radio' as const,
+              checked: settings.archiveRetentionDays() === days,
+              click: () => setArchiveRetentionDays(days),
+            })),
+          },
+          {
             id: 'prompts',
             label: t('main.menu.prompts'),
             click: () => {
@@ -1883,6 +1895,27 @@ function forEachProfile(run: (profile: Profile) => void, failure: string): void 
   }
 }
 
+// 古いアーカイブを、開いているすべてのプロファイルで片付ける（メニューの「古いアーカイブを自動で削除」の日数）
+const PRUNE_FIRST_DELAY_MS = 60_000;
+const PRUNE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+function pruneArchives(): void {
+  const days = settings.archiveRetentionDays();
+  forEachProfile((profile) => {
+    void profile.manager.pruneArchived(days).catch((error: unknown) => console.error('古いアーカイブを片付けられませんでした', profile.id, error));
+  }, '古いアーカイブを片付けられませんでした');
+}
+
+// メニューの「古いアーカイブを自動で削除」。選んだら、すぐ片付ける
+function setArchiveRetentionDays(days: number): void {
+  try {
+    settings.setArchiveRetentionDays(days);
+  } catch {
+    // 保存できなければ、メニューを作り直して元に戻す
+  }
+  buildMenu();
+  pruneArchives();
+}
+
 // メニューの「離席モードで答えを待つ時間」。アプリ全体で 1 つ。次に人に回った要求から効く（もう数え始めたものは、そのまま）
 function setAwayWaitMinutes(minutes: number): void {
   try {
@@ -2136,6 +2169,9 @@ app.whenReady().then(async () => {
   for (const p of profiles()) void p.usage.start();
   system = new SystemMonitor((stats) => send(IpcChannel.SystemStats, stats));
   system.start();
+  // 古いアーカイブの片付け。起動の直後は Claude Code の引き継ぎなどと重ならないよう少し待ち、そのあとは決まった間隔で
+  setTimeout(pruneArchives, PRUNE_FIRST_DELAY_MS);
+  setInterval(pruneArchives, PRUNE_INTERVAL_MS);
   claudeVersions.start();
   if (settings.updateCheckEnabled()) {
     appUpdates.start();
