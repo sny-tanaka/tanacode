@@ -61,7 +61,7 @@ describe('PromptsDialog', () => {
     expect(field('本文（手動・自動とも）').value).toBe(defaultPrompt('handoff'));
     expect(field('自動（ターンの終わり）のときに足す文').value).toBe(defaultPrompt('handoffAutoTurnEnd'));
     expect(field('自動（ターンの途中で止めた）ときに足す文').value).toBe(defaultPrompt('handoffAutoMidTurn'));
-    expect(screen.getByText(/会話を消したあとに残るのは、ここでチェックリストに書かせたことと/)).toBeTruthy();
+    expect(screen.getByText(/会話を消したあとに残るのは、ここでチェックリストに書かせたことだけです。/)).toBeTruthy();
     expect(screen.getByText('<tanacode-handoff>')).toBeTruthy();
     expect(screen.getByText(/どう始まったか。手動は「（ユーザーが「最適化圧縮」のボタンを押しました）」、自動は「（自動・コンテキスト 80%）」のように入ります。/)).toBeTruthy();
     expect(screen.getByText(/1 枚のカードの長さの目安（3,000 文字）/)).toBeTruthy();

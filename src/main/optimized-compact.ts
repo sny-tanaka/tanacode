@@ -5,10 +5,8 @@ import {
   IDLE_COMPACT_STATUS,
   autoHandoffText,
   cancelledText,
-  carriedMessages,
-  carriedOmitted,
   handoffText,
-  lastReply,
+  lastPromptFromParent,
   resumeText,
   stoppedAt,
   type AutoCompactTrigger,
@@ -165,10 +163,8 @@ export class OptimizedCompact {
   // 終わりまで進める。取りやめた・失敗したときは、その理由を返す
   private async run(id: string, auto: AutoCompactTrigger | null): Promise<CompactFailure | null> {
     const { host } = this.deps;
-    // ターンの途中で止めたときは、止めた場所。ほかは、最後の応答（どちらも、仕上げの頼みを送る前の会話から、機械的に取り出す）
-    const before = await host.conversation(id);
-    const stopped = auto?.midTurn ? stoppedAt(before) : undefined;
-    const reply = auto?.midTurn ? '' : lastReply(before);
+    // ターンの途中で止めたときは、止めた場所（仕上げの頼みを送る前の会話から、機械的に取り出す）
+    const stopped = auto?.midTurn ? stoppedAt(await host.conversation(id)) : undefined;
     // 仕上げのあと、/clear を打つ前に別のターンが挟まったら、仕上げを 1 回だけやり直す（リストが、そのターンの分だけ古くなるため）
     for (let attempt = 0; ; attempt++) {
       this.setPhase(id, 'finalizing');
@@ -186,7 +182,7 @@ export class OptimizedCompact {
         continue;
       }
       // 仕上げもできなかった（上限に当たったあとなど、仕上げのターンが API エラーで終わった）。自動のときは、仕上げを飛ばして、
-      // 今あるリストと発言の原文だけで再開する（再開の文に、そう書く）。手動のときは、飛ばさない（下の not-used で取りやめる）。
+      // 今あるリストだけで再開する（再開の文に、リストが古いかもしれないと書く）。手動のときは、飛ばさない（下の not-used で取りやめる）。
       // 利用枠に当たって止まったときは、飛ばさずに取りやめる（usage-limit。untilFinalized が返す）。飛ばして切り替えても、再開の文の
       // ターンも同じ枠で止まるうえ、リストが古いまま会話を消すことになる。枠が戻ったら、続きを頼む予約で Claude が続ける
       const handoffSkipped = finalized === 'api-error' && !!auto;
@@ -199,10 +195,8 @@ export class OptimizedCompact {
       const conversation = await host.conversation(id);
       const resume = resumeText({
         lists: this.deps.lists(id),
-        messages: carriedMessages(conversation),
-        omitted: carriedOmitted(conversation),
         tasks: host.runningTasks(id),
-        reply,
+        fromParent: lastPromptFromParent(conversation),
         prompts: this.deps.prompts?.() ?? {},
         ...(auto ? { auto, stopped, handoffSkipped } : {}),
       });

@@ -1,6 +1,6 @@
 import type { ContextItem } from '@shared/context';
 import { t } from '@shared/i18n';
-import { carriedMessages, handoffText, lastReply, parseCompactMessage, resumeText } from '@shared/optimized-compact';
+import { handoffText, parseCompactMessage, resumeText } from '@shared/optimized-compact';
 import { isFastForward, sleep } from '../../director';
 import { statusLine } from '../../scenarios/claude';
 import { addCards, DECISIONS_LIST, readOverview, showPanel, STATE_LIST } from '../checklist';
@@ -112,11 +112,10 @@ export async function runWrapup(story: Story): Promise<void> {
   story.toBottom();
   await sleep(900);
 
-  // 3. 会話を消して、チェックリストから再開する。再開の文には、決定事項と「いまの状態」のカード・人の発言の原文が入る
+  // 3. 会話を消して、チェックリストから再開する。再開の文には、決定事項と「いまの状態」のカードが入る（会話の中身は入らない）
   backend.setCompactPhase(id, 'clearing');
   await sleep(900);
-  const before = backend.sessions.get(id)!.events;
-  const resume = parseCompactMessage(resumeText({ lists: backend.checklists.lists(id), messages: carriedMessages(before), tasks: [], reply: lastReply(before) }))?.body ?? '';
+  const resume = parseCompactMessage(resumeText({ lists: backend.checklists.lists(id), tasks: [] }))?.body ?? '';
   backend.push(id, { type: 'reset', compact: true });
   const files = backend.sessions.get(id)!.knowledge;
   backend.know(id, Object.fromEntries(Object.keys(files).map((path) => [path, 'stale' as const])), 9_000);
@@ -161,7 +160,7 @@ export async function runWrapup(story: Story): Promise<void> {
   d.caption('チャットの知らせを開くと、tanacode が Claude に送った再開の文の全文が読めます。決定事項と「いまの状態」のカードが、そのまま入っています', resumeNotice);
   await sleep(300);
   await d.click(() => resumeNotice()?.querySelector('summary'), { ms: 800 });
-  // 全文は、指示の文・決定事項と「いまの状態」のカード・人の発言の原文の順。カードのところまで送って見せる
+  // 全文は、指示の文・決定事項と「いまの状態」のカード・ほかのリストの順。カードのところまで送って見せる
   const detail = await d.find(() => resumeNotice()?.querySelector('pre.chat-notice-detail'));
   await sleep(1200);
   const at = resume.indexOf(t('chat.compactPrompt.resume.listHeading', { name: DECISIONS_LIST, kind: t('chat.compactPrompt.resume.kindDecisions') }));

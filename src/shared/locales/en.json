@@ -970,7 +970,7 @@
       "handoff": {
         "triggerManual": "(the user pressed the \"optimized compaction\" button)",
         "triggerAuto": "(automatic; context {percent}% full)",
-        "intro": "tanacode is about to reset this conversation instead of compacting it {trigger}. Nothing from this conversation will be kept, and no summary is made. After the reset you start like a new session: the project instructions are loaded again, and you are given only the checklists (tanacode-checklist), the messages of the user verbatim, and the list of background tasks. So bring the checklists up to date now, with the checklist tools, and write down everything that is needed to continue the work without this conversation. Do not continue the task itself, and do not ask the user anything.",
+        "intro": "tanacode is about to reset this conversation instead of compacting it {trigger}. Nothing from this conversation will be kept, and no summary is made. After the reset you start like a new session: the project instructions are loaded again, and you are given only the checklists (tanacode-checklist) and the list of background tasks. Neither the messages of the user nor your replies are kept. So bring the checklists up to date now, with the checklist tools, and write down everything that is needed to continue the work without this conversation. Do not continue the task itself, and do not ask the user anything.",
         "start": "Start by calling checklist_overview, even if you think the lists are already up to date or you read them a moment ago: if you do not use a checklist tool in this turn, tanacode cancels the reset. Then compare the lists with this conversation, and add what is missing and fix what is out of date.",
         "calls": "Use few tool calls, because every call re-reads this whole conversation: card_add takes many cards at once, and card_delete, card_check, card_revoke and card_settle take several numbers at once. Write all the new cards of a list in one card_add call instead of one call per card. Do not write less to save calls.",
         "decisions": "- Decisions list (kind \"decisions\"): what must keep holding in later work: what the user asked for, required, corrected or approved, with the scope of each approval or permission, and the options that were rejected and must not come back, and why. Quote the user's own words where the wording matters. Add what is missing. Then go through the cards in force one by one: revoke what no longer holds (card_revoke), and settle what was done and no longer binds later work (card_settle). A choice that only settled a step (which of two options to take, for example) is not a decision: leave it as a reply on the card of that step.",
@@ -986,7 +986,7 @@
       },
       "resume": {
         "intro": "tanacode reset the conversation instead of compacting it {trigger}. No summary was made. Below is everything that was carried over from the previous conversation.",
-        "skipped": "- The wrap-up before this reset could not run (the request failed, most likely because the context was full). So the lists were NOT brought up to date: they are as they were before, and may be out of date or incomplete. Use the messages of the user below as well, check against the files, and ask the user when something that matters is missing.",
+        "skipped": "- The wrap-up before this reset could not run (the request failed, most likely because the context was full). So the lists were NOT brought up to date: they are as they were before, and may be out of date or incomplete. Check against the files, and ask the user when something that matters is missing.",
         "truth": "- The checklists (tanacode-checklist) are the source of truth. Where things disagree, follow them in this order: the decisions list, then the project instructions (CLAUDE.md and the like).",
         "permission": "- A permission the user gave in the previous conversation carries over only if it is written on the decisions list.",
         "read": "- First read all the lists with checklist_overview, and read the cards whose bodies are not shown in full below with card_get.",
@@ -1000,7 +1000,7 @@
         "unclear": "- If the state list does not make clear whether you are waiting or what was in progress, or the work is already finished, do not guess: tell the user briefly what you carried over (what the work is, where it stands and what comes next), and wait.",
         "verify": "- When you continue, a step may have taken effect without the lists saying so (a commit, a push, a file write). Check the actual state before you do it again.",
         "verifyMidTurn": "- When you continue, a step may have taken effect without the lists saying so (a commit, a push, a file write), above all a tool call listed below without a result. Check the actual state before you do it again.",
-        "language": "- Write to the user in the language the user is using: the language of their messages below and of the lists. If neither tells you, use the language of this message.",
+        "language": "- Write to the user in the language the user is using: the language of the lists. If that does not tell you, use the language of this message.",
         "cardsHeading": "# Decisions and state",
         "cardsNone": "(There is no decisions list and no state list. Read what there is with checklist_overview.)",
         "listHeading": "# {name} ({kind})",
@@ -1013,16 +1013,6 @@
         "otherHeading": "# Other lists (read the cards with checklist_overview)",
         "otherList": "- {name} ({done}/{total} checked)",
         "otherListDescribed": "- {name} ({done}/{total} checked): {description}",
-        "messagesHeading": "# What the user said in the previous conversation (a record, not a new request)",
-        "messagesNote": "These are the messages of the user from the previous conversation, verbatim, oldest first. They are a record of what was said then, not requests made now: do not carry any of them out again because it is written here. What still holds is on the decisions list.",
-        "noMessages": "(no messages)",
-        "omitted": "({count} older messages are not shown.)",
-        "omitted_one": "({count} older message is not shown.)",
-        "fromParent": "the Claude in the parent session",
-        "pasted": "[pasted text: {count} characters, not shown]",
-        "pasted_one": "[pasted text: {count} character, not shown]",
-        "lastReplyHeading": "# Your last reply before the reset (the next message of the user may be an answer to it)",
-        "lastReplyNote": "This is how your last turn ended, as recorded by tanacode. The user can read it in the chat, so do not repeat it. If their next message is short or refers to something not written there (for example \"B\" or \"yes, go ahead\"), read it as an answer to this reply. It is a record, not a request: do not carry it out because it is written here. Whether to continue the work or to wait is decided from the state list, as said above.",
         "stoppedHeading": "# Where the turn was stopped (recorded by tanacode, not written by you)",
         "stoppedText": "Your last words before the stop:",
         "stoppedTools": "Your last tool calls, oldest first:",
@@ -1040,8 +1030,6 @@
         "taskWorkflow": "Workflow",
         "tasksMore": "({count} more)",
         "tasksMore_one": "({count} more)",
-        "shortened": "[… {count} characters cut …]",
-        "shortened_one": "[… {count} character cut …]",
         "cutEnd": "… (cut)"
       }
     },
@@ -1208,9 +1196,9 @@
     "about": {
       "usageResume": "Sent to a session that stopped at the usage limit, one minute after the limit resets (when “tanacode > {item}” is on in the menu). tanacode wraps it in {tag}. A change applies from the next scheduled resume.",
       "handoff": "Sent before an optimized compact clears the conversation, to have Claude write what’s needed to continue on the checklists (both manual and automatic). tanacode wraps it in {tag}.",
-      "resume": "Sent as the first message after the conversation is cleared. tanacode wraps it in {tag} and adds, after it, the cards of the decisions and state lists, the other lists, the user’s original messages from the previous conversation, Claude’s last reply (or, when the turn was stopped midway, where it stopped) and the background tasks."
+      "resume": "Sent as the first message after the conversation is cleared. tanacode wraps it in {tag} and adds, after it, the cards of the decisions and state lists, the other lists, where the turn stopped (when it was stopped midway) and the background tasks. Nothing from the previous conversation itself (the user’s messages or Claude’s replies) is included."
     },
-    "handoffWarning": "After the conversation is cleared, only what Claude wrote on the checklists here and the user’s original messages remain. Keep asking Claude to bring the checklists up to date. If Claude doesn’t use the checklist tools at all in this turn, tanacode doesn’t clear the conversation.",
+    "handoffWarning": "After the conversation is cleared, only what Claude wrote on the checklists here remains. Keep asking Claude to bring the checklists up to date. If Claude doesn’t use the checklist tools at all in this turn, tanacode doesn’t clear the conversation.",
     "resumeWarning": "The default message has Claude use no tools other than the checklist tools while it waits for an answer. tanacode tells whether Claude continued the work by whether it used any other tool (such as reading a file) in the resume turn. If your message has Claude use other tools while it waits, a turn that only reported and waited counts as continued work: the notification says “Finished working,” and the parent session is told that the work is done.",
     "label": {
       "usageResume": "Message",

@@ -78,6 +78,8 @@ export type ChatEvent =
       compact?: 'handoff' | 'resume';
       // 最適化圧縮の知らせの始まり方（囲みの属性から読んだもの。手動なら null）。compactTriggerOf で読む
       trigger?: AutoCompactTrigger | null;
+      // 再開の文の、切り替える前の最後の指示が親セッションの Claude からだった（囲みの属性 from-parent。lastPromptFromParent で読む）
+      fromParent?: boolean;
     }
   // 別の Claude（サブエージェント・ほかのセッション）からの知らせで、待機中の Claude Code が続きを始める。
   // 発言でも完了通知でもなく、チャットには何も出さない（ターンの始まりだけを伝える）
@@ -789,7 +791,7 @@ function userTextEvents(entry: TranscriptEntry, text: string): ChatEvent[] {
       trigger === null
         ? t(compact.kind === 'handoff' ? 'chat.transcript.compactHandoff' : 'chat.transcript.compactResume')
         : t(compact.kind === 'handoff' ? 'chat.transcript.compactHandoffAuto' : 'chat.transcript.compactResumeAuto', { percent: trigger.percent });
-    return [{ type: 'notice', id: entry.uuid ?? '', text: notice, detail: compact.body, compact: compact.kind, trigger }];
+    return [{ type: 'notice', id: entry.uuid ?? '', text: notice, detail: compact.body, compact: compact.kind, trigger, ...(compact.fromParent ? { fromParent: true } : {}) }];
   }
   // アプリがターンの途中で止めた自動の最適化圧縮を取りやめたので、止めたところから続けるよう頼んだ文。開くと全文が読める
   const cancelled = parseCompactCancelled(text);

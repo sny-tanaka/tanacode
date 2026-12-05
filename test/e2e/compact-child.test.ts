@@ -93,8 +93,9 @@ describe('子セッションで、最適化圧縮が自動で動く', () => {
     // 8 つの手順を終える前に、止まっている
     expect(steps()).toBeGreaterThan(0);
     expect(steps()).toBeLessThan(8);
-    // 再開の文には、親の指示が「親セッションからの指示」として入る
-    expect(prompts(`<${RESUME_TAG} `)[0]).toContain(`<user-message from="親セッションの Claude">\n${CHILD}\n</user-message>`);
+    // 再開の文には、親の指示の原文は入れず、最後の指示が親からだった印を囲みの属性に付ける
+    expect(prompts(`<${RESUME_TAG} `)[0]).toMatch(new RegExp(`<${RESUME_TAG} [^>]*from-parent="true"`));
+    expect(prompts(`<${RESUME_TAG} `)[0]).not.toContain(CHILD);
   });
 
   it('親には、子が続きを終えたときに、知らせが 1 回だけ届く（止めた瞬間・仕上げのあと・/clear のあとのすき間では届かない）', async () => {

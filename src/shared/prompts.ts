@@ -1,7 +1,7 @@
 import { t, type MessageKey } from './i18n';
 
 // tanacode が人の代わりに Claude に送る文のうち、利用者が変えられるところ（メニューの「Claude に送る文…」）。
-// 変えられるのは指示の文だけ。囲み（tanacode が見分けに使う）と、差し込むデータ（カード・発言の原文など）は、tanacode が足し続ける。
+// 変えられるのは指示の文だけ。囲み（tanacode が見分けに使う）と、差し込むデータ（カード・止めた場所など）は、tanacode が足し続ける。
 // 変えた欄だけを、アプリ全体の設定（settings.json の prompts）に持つ。持っていない欄は、既定の文（画面の言語）。
 // usageResume: 利用枠からの再開 / handoff: 最適化圧縮の仕上げの頼み（手動・自動とも）/
 // handoffAutoTurnEnd・handoffAutoMidTurn: 自動のときに、仕上げの頼みの終わりに足す文（ターンの終わりに始めた・ターンの途中で止めた）/
