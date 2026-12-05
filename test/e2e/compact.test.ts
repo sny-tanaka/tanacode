@@ -5,7 +5,7 @@ import { E2EApp } from './app';
 
 // チャットのヘッダーの「最適化圧縮」を、通しで動かす。要約は作らず、会話を消して、チェックリストから再開する。
 // 押す → アプリが仕上げの頼みを送り、Claude が MCP で「いまの状態」を書く → アプリが /clear を送る →
-// 新しい会話の最初の発言として、アプリが再開の文（決定事項と今の状態・前の会話の発言の原文）を送る → Claude がリストを読んで報告する
+// 新しい会話の最初の発言として、アプリが再開の文（決定事項と今の状態。前の会話の発言・応答は入れない）を送る → Claude がリストを読んで報告する
 
 const PROMPT = '税率を可変にしてください';
 const REPLY = '税率を引数にしました';
@@ -63,9 +63,9 @@ describe('最適化圧縮', () => {
             [{ type: 'text', text: WRITTEN }],
           ],
         },
-        // /clear のあとの新しい会話。はじめの発言は再開の文（前の会話の発言の原文も入るので、それより後ろに出てくる文字で選ぶ）
+        // /clear のあとの新しい会話。はじめの発言は再開の文（囲みの閉じタグで選ぶ。サーバーの説明には開きタグしか書いていない）
         {
-          match: '</user-message>',
+          match: `</${RESUME_TAG}>`,
           steps: [
             [{ type: 'tool_use', id: 'toolu_overview', name: checklistToolId('checklist_overview'), input: {} }],
             [{ type: 'text', text: RESUMED }],
@@ -129,18 +129,20 @@ describe('最適化圧縮', () => {
     expect(await notified(2)).toEqual([WORK_DONE, COMPACT_DONE]);
   });
 
-  it('再開の文には、「いまの状態」の中身と、前の会話の発言の原文が入る。要約は頼まない', () => {
+  it('再開の文には、「いまの状態」の中身が入る。前の会話の発言・応答は入らない。要約は頼まない', () => {
     const resume = resumes()[0] ?? '';
     // 画面の言語（E2E は日本語）で書く
     expect(resume).toContain('要約は作っていません。');
     expect(resume).toContain(`# ${STATE}（あなたが最後に書いた、いまの状態）`);
     expect(resume).toContain(`## #1 ${STATE_CARD}\n${STATE_BODY}`);
-    expect(resume).toContain(`<user-message>\n${PROMPT}\n</user-message>`);
+    expect(resume).not.toContain(PROMPT);
+    expect(resume).not.toContain(REPLY);
+    expect(resume).not.toMatch(/<\/?(user-message|your-last-reply)/);
     // 長い文も、欠けずに届く（決定事項の本文の終わりまで・囲みの閉じタグまで）
     expect(resume.length).toBeGreaterThan(15_000);
     for (const card of LONG_CARDS) expect(resume).toContain(card.body.slice(-20));
     expect(resume).toContain(`</${RESUME_TAG}>`);
-    // 仕上げの頼みは、発言の原文には入れない
+    // 仕上げの頼みも入れない
     expect(resume).not.toContain(`<${HANDOFF_TAG} `);
     // 要約のリクエスト（/compact）は 1 回も送っていない
     expect(app.api.lastPrompts.some((p) => p.includes('Your task is to create a detailed summary'))).toBe(false);
@@ -155,13 +157,13 @@ describe('最適化圧縮', () => {
     await app.page.locator('.checklist-card', { hasText: STATE_CARD }).waitFor();
   });
 
-  it('続けてもう一度押しても進む（リストがもう最新でも）。1 回めの会話の発言の原文は、2 回めの再開の文にも入る', async () => {
+  it('続けてもう一度押しても進む（リストがもう最新でも）。2 回めの再開の文にも、前の会話の発言は入らない', async () => {
     const before = resumes().length;
     await app.page.click('.claude-header button[aria-label="最適化圧縮"]:not([disabled])');
     await app.waitUntil('2 回めの再開の文', () => resumes().length > before, 60_000);
     const second = resumes().at(-1) ?? '';
-    expect(second).toContain(`<user-message>\n${PROMPT}\n</user-message>`);
-    expect(second).not.toContain('（発言はありません）');
+    expect(second).not.toContain(PROMPT);
+    expect(second).not.toContain(RESUMED);
     expect(second).toContain(`## #1 ${STATE_CARD}\n${STATE_BODY}`);
     await app.page.locator('.claude-header button[aria-label="最適化圧縮"]:not([disabled])').waitFor();
     expect(await app.page.locator('.compact-status.failed').count()).toBe(0);
@@ -196,7 +198,7 @@ describe('最適化圧縮', () => {
     const custom = resumes().at(-1) ?? '';
     expect(custom).toContain(`<${RESUME_TAG} trigger="manual">\n（試験）会話を消しました${PRESSED}。報告して待ってください。\n\n# 決定事項（有効な決定事項）\n`);
     expect(custom).toContain(`## #1 ${STATE_CARD}\n${STATE_BODY}`);
-    expect(custom).toContain(`<user-message>\n${PROMPT}\n</user-message>`);
+    expect(custom).not.toContain(PROMPT);
     expect(custom).not.toContain('要約は作っていません。');
 
     // 既定に戻す

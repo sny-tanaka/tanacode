@@ -112,7 +112,7 @@ async function finished(): Promise<CompactStatus> {
 const phases = () => statuses.map((s) => s.phase);
 
 describe('流れ', () => {
-  it('仕上げ → /clear → 再開の文、と進む。再開の文には、/clear の前の発言・リスト・裏で動いているタスクが入る', async () => {
+  it('仕上げ → /clear → 再開の文、と進む。再開の文には、リスト・裏で動いているタスクが入る。/clear の前の発言・応答は入らない', async () => {
     script();
     host.tasks = [{ kind: 'bash', label: 'npm run dev' }];
     lists = [{ id: 'l', name: 'いまの状態', description: '', kind: 'state', nextNumber: 2, cards: [{ id: 'c', number: 1, title: 'tax.ts の途中', body: '次はテスト', checked: false, createdBy: 'claude', createdAt: 1, updatedAt: 1, thread: [], readByClaude: 0, readByHuman: 0 }], createdBy: 'claude', createdAt: 0 }];
@@ -122,7 +122,10 @@ describe('流れ', () => {
     expect(isHandoff(host.submitted[0])).toBe(true);
     expect(host.submitted[1]).toBe('/clear');
     expect(isResume(host.submitted[2])).toBe(true);
-    expect(host.submitted[2]).toContain('<user-message>\n税率を可変にして\n</user-message>');
+    expect(host.submitted[2]).not.toContain('税率を可変にして');
+    expect(host.submitted[2]).not.toMatch(/<\/?(user-message|your-last-reply)/);
+    // 最後の指示は人のものなので、親からの印は付けない
+    expect(host.submitted[2].startsWith(`<tanacode-resume trigger="manual">\n`)).toBe(true);
     expect(host.submitted[2]).toContain('## #1 tax.ts の途中\n次はテスト');
     expect(host.submitted[2]).toContain('- Bash: npm run dev');
     expect(phases()).toEqual(['finalizing', 'clearing', 'resuming', null]);
@@ -139,7 +142,6 @@ describe('流れ', () => {
     expect(parseCompactMessage(host.submitted[0])!.body).toBe(`リストを最新にして${manual}`);
     const resume = parseCompactMessage(host.submitted[2])!;
     expect(resume.body.startsWith(`会話を消しました。報告して待って。\n\n${t('chat.compactPrompt.resume.cardsHeading')}`)).toBe(true);
-    expect(resume.body).toContain('<user-message>\n税率を可変にして\n</user-message>');
 
     prompts = {};
     host.submitted = [];
@@ -151,14 +153,12 @@ describe('流れ', () => {
     expect(parseCompactMessage(host.submitted[2])!.body.startsWith(`${fill(defaultPrompt('resume'), { trigger: manual })}\n\n`)).toBe(true);
   });
 
-  it('再開の文に、切り替える前の最後の応答を入れる（人が、それに短く答えるかもしれない）。途中で止めたときは、止めた場所に入るので入れない', async () => {
+  it('再開の文に、切り替える前の最後の応答は入れない。途中で止めたときは、止めた場所（止める直前の言葉）だけを入れる', async () => {
     script();
     host.events = [{ type: 'user', id: 'u0', text: '税率を可変にして' }, { type: 'assistant-text', id: 'a0', text: 'A 案と B 案があります。どちらにしますか？' }, { type: 'turn-end' }];
     compact.start(ID);
     await finished();
-    expect(host.submitted[2]).toContain('# Your last reply before the reset');
-    expect(host.submitted[2]).toContain('<your-last-reply>\nA 案と B 案があります。どちらにしますか？\n</your-last-reply>');
-    // 仕上げの返事（「書きました」）ではない
+    expect(host.submitted[2]).not.toContain('A 案と B 案があります');
     expect(host.submitted[2]).not.toContain('書きました');
     host.submitted = [];
     statuses = [];
@@ -166,8 +166,16 @@ describe('流れ', () => {
     host.events = [{ type: 'user', id: 'u0', text: '税率を可変にして' }, { type: 'assistant-text', id: 'a0', text: '手順 3 まで進めました' }, { type: 'turn-end' }];
     compact.start(ID, { percent: 91, midTurn: true });
     await finished();
-    expect(host.submitted[2]).not.toContain('# Your last reply before the reset');
     expect(host.submitted[2]).toContain('Your last words before the stop:\n手順 3 まで進めました');
+  });
+
+  it('切り替える前の最後の指示が親セッションの Claude からなら、再開の文の囲みに from-parent="true" を付ける', async () => {
+    script();
+    host.events = [{ type: 'user', id: 'u0', text: '人の頼み' }, { type: 'user', id: 'u1', text: '税率を可変にして', parent: 'p1' }, { type: 'assistant-text', id: 'a0', text: 'はい' }, { type: 'turn-end' }];
+    compact.start(ID);
+    await finished();
+    expect(parseCompactMessage(host.submitted[2])).toMatchObject({ kind: 'resume', fromParent: true });
+    expect(host.submitted[2]).not.toContain('税率を可変にして');
   });
 
   it('再開の文を送ったあと、そのターンが始まるまでは、流れの途中（送った直後の「待機」を、手が空いたと見せない）', async () => {
@@ -192,29 +200,40 @@ describe('流れ', () => {
     long.dispose();
   });
 
-  it('続けてもう一度切り替えても、前の会話の発言の原文を引き継ぐ（前の再開の文から取り出す）', async () => {
+  it('続けてもう一度切り替えても、親からの指示の印を引き継ぐ（前の再開の文の囲みの属性から）。前の会話の発言は入らない', async () => {
+    host.events = [{ type: 'user', id: 'u0', text: '税率を可変にして', parent: 'p1' }, { type: 'assistant-text', id: 'a0', text: 'はい' }, { type: 'turn-end' }];
     script({
       onClear: () => {
         host.claudeSession = `conv-${host.submitted.length}`;
         host.events.push({ type: 'reset' }, { type: 'user', id: 'c', text: '/clear', command: true }, { type: 'turn-end' });
       },
     });
-    // 再開の文は、会話ログでは知らせになる（全文は detail）
+    // 再開の文は、会話ログでは知らせになる（全文は detail。囲みの属性から読んだ印も付く）
     const submit = host.onSubmit;
     host.onSubmit = (text) => {
-      if (isResume(text)) host.events.push({ type: 'notice', id: 'r', text: '再開', compact: 'resume', detail: parseCompactMessage(text)!.body }, { type: 'turn-end' });
+      const parsed = parseCompactMessage(text)!;
+      if (isResume(text)) host.events.push({ type: 'notice', id: 'r', text: '再開', compact: 'resume', detail: parsed.body, ...(parsed.fromParent ? { fromParent: true } : {}) }, { type: 'turn-end' });
       else submit(text);
     };
     compact.start(ID);
     await finished();
     statuses = [];
-    host.events.push({ type: 'user', id: 'u2', text: '次は README' }, { type: 'turn-end' });
+    // 再開のあとに発言が無いまま、もう一度切り替える
     compact.start(ID);
     expect((await finished()).failure).toBeNull();
     const second = host.submitted.filter(isResume)[1];
-    expect(second).toContain('<user-message>\n税率を可変にして\n</user-message>\n<user-message>\n次は README\n</user-message>');
-    // 報告の言語は、ユーザーの発言とリストの言語。分からなければ、この文の言語（画面の言語）
-    expect(second).toContain('If neither tells you, use the language of this message.');
+    expect(parseCompactMessage(second)?.fromParent).toBe(true);
+    expect(second).not.toContain('税率を可変にして');
+    // 報告の言語は、リストの言語。分からなければ、この文の言語（画面の言語）
+    expect(second).toContain('If that does not tell you, use the language of this message.');
+    // 人が発言してから切り替えたら、印は付かない
+    statuses = [];
+    host.events.push({ type: 'user', id: 'u2', text: '次は README' }, { type: 'turn-end' });
+    compact.start(ID);
+    expect((await finished()).failure).toBeNull();
+    const third = host.submitted.filter(isResume)[2];
+    expect(parseCompactMessage(third)).not.toHaveProperty('fromParent');
+    expect(third).not.toContain('次は README');
   });
 
   it('送る文は、そのときの画面の言語で書く（日本語の画面なら、仕上げの頼みも再開の文も日本語）', async () => {

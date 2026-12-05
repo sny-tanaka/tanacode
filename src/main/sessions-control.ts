@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { isAbsolute, join, normalize, relative, sep } from 'node:path';
 import type { ChatEvent } from '@shared/chat';
-import { carriedMessages, compactTriggerOf, lastReplyIn } from '@shared/optimized-compact';
+import { compactTriggerOf, lastPromptFromParent } from '@shared/optimized-compact';
 import { t, type MessageKey } from '@shared/i18n';
 import type { ArchiveOptions, NewSessionOptions, SessionOptions, SessionSummary, WorktreeBranchKeep, WorktreeLeftovers, WorktreePr, WorktreeRemoval } from '@shared/ipc';
 import { stripControlChars } from '@shared/paste';
@@ -1273,8 +1273,8 @@ export class SessionsControl {
     const after = reset ? events.slice(events.lastIndexOf(reset) + 1) : events;
     // アプリが打った /clear（新しい会話に、コマンドの発言として残る）は、人の発言に数えない
     const user = lastOf(withoutCompaction(after), isUser);
-    // アプリを起動し直したあとは、切り替える前の会話が手元に無い。再開の文に入っている発言の原文で見分ける
-    const fromParent = unseen ? unseen.parent === parentId : user ? user.parent === parentId : (carriedMessages(after).at(-1)?.fromParent ?? false);
+    // アプリを起動し直したあとは、切り替える前の会話が手元に無い。再開の文の囲みの印（最後の指示が親からか）で見分ける
+    const fromParent = unseen ? unseen.parent === parentId : user ? user.parent === parentId : lastPromptFromParent(after);
     if (!fromParent) return;
     // 利用枠に当たって止まったのは、作業の終わりではない。いつ再開するかと一緒に知らせる。
     // 最適化圧縮のターン（仕上げ・再開）で止まったときも知らせる（枠が戻ったら再開のメッセージが届き、子はそこから動き出す）
@@ -1470,11 +1470,10 @@ export class SessionsControl {
     const promptAt = prompt ? events.lastIndexOf(prompt) : -1;
     // 作業の結果を返す。チェックリストを直した報告しか無ければ、それを返す
     const { work, notes } = responsesOf(events.slice(promptAt + 1));
-    // アプリを起動し直したあとは、切り替える前の会話が手元に無い。再開の文に入っている、最後の発言と最後の応答で補う
-    const resume = prompt ? undefined : lastOf(all, isResume);
-    const carried = resume ? carriedMessages([resume]).at(-1) : undefined;
-    const lastPrompt: Prompt | undefined = prompt ?? (carried ? { type: 'user', id: '', text: carried.text, ...(carried.fromParent && s.parentId ? { parent: s.parentId } : {}) } : undefined);
-    const response = work[work.length - 1] ?? notes[notes.length - 1] ?? (resume ? (lastReplyIn(detailOf(resume)) ?? undefined) : undefined);
+    // アプリを起動し直したあとは、切り替える前の会話が手元に無い。再開の文には発言も応答も入れないので、最後の指示と応答は返さない
+    // （続きに要ることは、チェックリストにある）
+    const lastPrompt: Prompt | undefined = prompt;
+    const response = work[work.length - 1] ?? notes[notes.length - 1];
     // 今の権限モード・モデル・エフォート（configure_session で変える前に確かめるため）。動いていなければ、次に起動するときの指定
     // （null は Claude Code の既定。権限モードは Claude Code が知らせたものなので、動いていなければ null）
     const running = base.state !== 'exited' && base.state !== 'archived';
@@ -2077,8 +2076,6 @@ type Prompt = Extract<ChatEvent, { type: 'user' | 'notice' }>;
 const isPrompt = (e: ChatEvent): e is Prompt => e.type === 'user' || e.type === 'notice';
 const isUser = (e: ChatEvent): e is Extract<ChatEvent, { type: 'user' }> => e.type === 'user';
 // 知らせの全文（最適化圧縮の仕上げの頼み・再開の文）
-const detailOf = (e: Extract<ChatEvent, { type: 'notice' }>): string => e.detail ?? '';
-const isResume = (e: ChatEvent): e is Extract<ChatEvent, { type: 'notice' }> => e.type === 'notice' && e.compact === 'resume';
 // ターンのはじまり（発言・知らせ・別の Claude からの知らせ）
 const startsTurn = (e: ChatEvent): boolean => e.type === 'user' || e.type === 'notice' || e.type === 'turn-start';
 

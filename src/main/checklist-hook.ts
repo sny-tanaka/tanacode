@@ -2,11 +2,13 @@ import { closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs';
 import { CHECKLIST_HOOK_ENV } from '@shared/chat';
 import type { ReminderEvent, TurnActivity } from '@shared/checklist-reminder';
 import { CHECKLIST_MCP_SERVER } from '@shared/checklist-tools';
+import { RESUME_TAG } from '@shared/optimized-compact';
 import { CHECKLIST_CLOSED_MESSAGE, CHECKLIST_COMMAND_ENV, CHECKLIST_SCRIPT_ENV, checklistHookRequest, PRECOMPACT_HOOK_REQUEST } from './checklist-bridge';
 import { callBridge } from './mcp-bridge';
 
 // Claude にチェックリストを使い続けさせる hooks。アプリが起動する Claude Code に、--settings で足す（statusline.ts の ownSettings）。
-// - UserPromptSubmit: 人が発言したら、今のチェックリストを Claude に渡す（発言で計画が変わったら、先にリストを直させる）
+// - UserPromptSubmit: 人が発言したら、今のチェックリストを Claude に渡す（発言で計画が変わったら、先にリストを直させる）。
+//   最適化圧縮の再開の文には、決定事項と「いまの状態」のカードが入っているので、重ねて渡さない（アプリには resume で伝える）
 // - Stop: ツールを使ったのにチェックリストに触れずにターンを終えようとしたら、アプリに伝える。止めずに（Claude に何も渡さずに）終えさせ、
 //   次の発言の知らせ（UserPromptSubmit）で、前のターンの分もリストを直させる（@shared/checklist-reminder の missedTurn）
 // - SessionStart（compact）: 会話が圧縮されたら、今のチェックリストを渡す
@@ -44,7 +46,11 @@ export function checklistHooks(): Record<string, unknown[]> {
 
 // Claude Code がフックの標準入力に渡す JSON のうち、使うもの。last_assistant_message: 最後の応答の文（Stop。無いこともある）
 // trigger: 圧縮の始まり方（PreCompact。auto・manual）/ session_id: Claude Code の会話の ID（どのフックにも付く）
-type HookInput = { hook_event_name?: string; session_id?: string; stop_hook_active?: boolean; transcript_path?: string; last_assistant_message?: string; trigger?: string };
+// prompt: 発言の文（UserPromptSubmit）
+type HookInput = { hook_event_name?: string; session_id?: string; stop_hook_active?: boolean; transcript_path?: string; last_assistant_message?: string; trigger?: string; prompt?: string };
+
+// 発言が、最適化圧縮の再開の文か（アプリが送る文は、囲みのタグで始まる。@shared/optimized-compact の resumeText）
+const RESUME_OPEN = new RegExp(`^<${RESUME_TAG}[ >]`);
 
 const EVENTS: Record<string, ReminderEvent> = { UserPromptSubmit: 'prompt', Stop: 'stop', SessionStart: 'compact' };
 
@@ -241,7 +247,9 @@ export async function runHook(stdin: string, socketPath: string, session: string
   if (!event) return '';
   // conversation: Claude Code の会話の ID（/clear で新しい会話になると変わる）。アプリは、前のターンの分を頼むのを、同じ会話のときだけにする
   const conversation = typeof input.session_id === 'string' && input.session_id ? { conversation: input.session_id } : {};
-  let args: Record<string, unknown> = { turn: 0, checklist: 0, ...conversation };
+  // resume: 発言が再開の文（アプリは、発言の時刻だけ記録して、何も渡さない）
+  const resume = event === 'prompt' && typeof input.prompt === 'string' && RESUME_OPEN.test(input.prompt.trimStart()) ? { resume: true } : {};
+  let args: Record<string, unknown> = { turn: 0, checklist: 0, ...conversation, ...resume };
   if (event === 'stop') {
     // ほかの Stop のフック（人のもの）が止めたあとの続きは、数えない（止める前のターンで数えてある）
     if (input.stop_hook_active || !input.transcript_path) return '';

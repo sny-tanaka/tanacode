@@ -176,9 +176,10 @@ describe('最適化圧縮を自動で始める', () => {
     expect(resume).toContain('消しました（自動・コンテキスト 85%）。要約は作っていません。');
     expect(resume).toContain('- そのうえで、ユーザー（または、作業を指示した親セッション）の答えを待っているかを、いまの状態のリストから決めてください:');
     expect(resume).not.toContain('Do not continue the work until the user tells you to.');
-    expect(resume).toContain(`<user-message>\n${NEXT}\n</user-message>`);
-    // 切り替える前の最後の応答も入る（人が、それに短く答えるかもしれない）
-    expect(resume).toContain(`<your-last-reply>\n${NEXT_REPLY}\n</your-last-reply>`);
+    // 前の会話の発言・最後の応答は入れない（続きに要ることは、仕上げでチェックリストに書かせてある）
+    expect(resume).not.toContain(NEXT);
+    expect(resume).not.toContain(NEXT_REPLY);
+    expect(resume).not.toMatch(/<\/?(user-message|your-last-reply)/);
     await resumed(1);
     // 人が読んでいる途中の答えを、画面から消さない（Claude Code の会話は消えている）
     expect(await app.byText('.chat-list', NEXT_REPLY).count()).toBe(1);
@@ -215,7 +216,7 @@ describe('最適化圧縮を自動で始める', () => {
     expect(resume).not.toContain('Do not continue the work until the user tells you to.');
     expect(resume).toContain('# ターンを止めた場所（tanacode が記録したもので、あなたが書いたものではありません）');
     expect(resume).toContain(`- Bash: sleep 0.6 && echo step-${done} → 終わった`);
-    expect(resume).toContain(`<user-message>\n${LONG}\n</user-message>`);
+    expect(resume).not.toContain(LONG);
     // 止めたあとは、手順を進めていない（切り替えの間に、ツールが走り続けない）
     expect(steps()).toBe(done);
     await resumed(2);

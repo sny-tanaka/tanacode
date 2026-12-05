@@ -220,6 +220,9 @@ export class ChecklistControl {
     // 発言と圧縮のあとの知らせで渡して、消す。圧縮のあとは、その次の発言まで待つと、細部が要約で消えているため。
     // 別の会話（/clear のあとの新しい会話など）で数えたものは、Claude には見えないので渡さない
     this.missed.delete(caller.id);
+    // 最適化圧縮の再開の文には、決定事項と「いまの状態」のカードが入っている。同じリストを重ねて渡さない（コンテキストを使うだけ）。
+    // 前の会話で触れずに終えたターンの分は、新しい会話（/clear のあと）の Claude には見えないので、もともと渡さない
+    if (event === 'prompt' && counts.resume === true) return '';
     const missed = kept && same ? { turns: kept.turns, calls: kept.calls } : null;
     return checklistReminder(event, this.deps.store.lists(caller.id), missed) ?? '';
   }
