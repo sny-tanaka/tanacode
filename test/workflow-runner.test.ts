@@ -378,3 +378,39 @@ describe('スクリプトの書き間違い', () => {
   });
 });
 
+describe('読み取りの細かいところ', () => {
+  it('meta: = のあとが {} でなければ断る。phases の形の違う要素は除き、whenToUse・model は残す', () => {
+    expect(() => parseScript('export const meta = 1')).toThrow('object literal');
+    expect(parseScript("export const meta = { name: 'a', description: 'b', whenToUse: 'w', phases: [{ title: 'P', model: 'haiku' }, 3, { detail: 'no title' }] }").meta).toEqual({
+      name: 'a',
+      description: 'b',
+      whenToUse: 'w',
+      phases: [{ title: 'P', model: 'haiku' }],
+    });
+  });
+
+  it('エラーの文: message の無いもの・文字列は、そのまま文字にする', async () => {
+    const { messageOf } = await import('../src/main/workflow-runner/script');
+    expect(messageOf('plain')).toBe('plain');
+    expect(messageOf({ code: 1 })).toBe('[object Object]');
+    expect(messageOf(null)).toBe('null');
+    expect(messageOf(new Error('e'))).toBe('e');
+  });
+
+  it('定義の頭書き: key: value でない行は読み飛ばし、空の tools の一覧は無いものとして扱う', () => {
+    expect(parseDefinition('---\nname: a\n  indented\n# note\ntools:\n---\nbody')).toEqual({ front: { name: 'a', tools: '' }, body: 'body' });
+    const dir = join(root, 'agents-empty');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'a.md'), '---\nname: a\ntools: ,\n---\nx');
+    expect(structuredAgentOverride('a', [dir])).toBeNull();
+  });
+
+  it('1 回の実行で起動できるエージェントの数には上限がある', async () => {
+    const { run } = runner(`${META}for (let i = 0; i < 1001; i++) await agent('job ' + i)\nreturn 1`, () => ({ failed: false, value: 1 }), {
+      spawn: async () => ({ sessionId: 's', transcript: null, done: Promise.resolve({ failed: false, value: 1 }), cancel: () => {} }),
+    });
+    run.start();
+    expect((await run.finished()).error).toContain('at most 1000 agents');
+  });
+});
+

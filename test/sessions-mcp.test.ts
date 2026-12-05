@@ -4724,6 +4724,32 @@ describe('ワークフロー（run_workflow）', () => {
     expect((await ended(started.run_id)).result).toEqual([null, '']);
   });
 
+  it('エージェントのセッションが一覧から消えた・最初の発言を送れなかった（Error でないもの）ときも、その agent() は null。worktree の子は元のリポジトリの定義も探す', async () => {
+    const wt = `${repo}/.claude/worktrees/tc-y`;
+    host.add(CHILD, wt, { parentId: PARENT, worktree: { name: 'tc-y', branch: 'b', root: repo, preparing: null } });
+    host.transcripts.set(CHILD, join(root, 'project', 'conv-3.jsonl'));
+    mkdirSync(join(repo, '.claude', 'agents'), { recursive: true });
+    writeFileSync(join(repo, '.claude', 'agents', 'impl.md'), '---\nname: impl\ndescription: d\ntools: Read\n---\nbody');
+    host.submitWhenReady = async (id: string, text: WaitingText) => {
+      host.submitted.push({ id, text: String(text) });
+      if (String(text).includes('job 2')) throw 'refused';
+    };
+    const script = "export const meta = { name: 'g', description: 'd' }\nreturn await parallel([1,2].map(i => () => agent('job ' + i, { agentType: 'impl', schema: { type: 'object', properties: {} } })))";
+    const started = jsonOf<{ run_id: string }>(await control.handle(CHILD, 'run_workflow', { script }));
+    await until(() => agentsOf().length === 2);
+    expect(host.created[0].options.agentsOverride).toEqual({ impl: { description: 'd', prompt: 'body', tools: ['Read', 'StructuredOutput'] } });
+    host.set(agentsOf()[0].id, 'archived');
+    let view = { status: 'running', result: null as unknown };
+    for (let i = 0; i < 200 && view.status === 'running'; i++) {
+      view = jsonOf(await control.handle(CHILD, 'get_workflow', { run_id: started.run_id }));
+      if (view.status === 'running') await new Promise((r) => setTimeout(r, 5));
+    }
+    expect(view.result).toEqual([null, null]);
+    // 完了の記録が読めない実行は、再開できない
+    writeFileSync(join(root, 'project', 'conv-3', 'workflows', `${started.run_id}.json`), 'broken');
+    expect(textOf(await control.handle(CHILD, 'run_workflow', { resume_from_run_id: started.run_id }))).toContain('No earlier run');
+  });
+
   it('会話ログがまだ無いセッション・相対パス・無いファイルでは動かさない', async () => {
     expect(textOf(await control.handle(PARENT, 'run_workflow', { script_path: 'flow.js' }))).toContain('absolute path');
     expect(textOf(await control.handle(PARENT, 'run_workflow', { script_path: join(repo, 'missing.js') }))).toContain('Script not found');

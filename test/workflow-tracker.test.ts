@@ -624,6 +624,11 @@ describe('tanacode が動かしたワークフロー', () => {
     t.putExternal({ ...run, status: 'completed' }, '/logs/s1/subagents/workflows/wf_t1');
     expect(t.all()[0]).toMatchObject({ toolUseId: 'toolu_run', status: 'completed' });
     expect(t.agentLogFile('toolu_run', 'tabc')).toBe('/logs/s1/subagents/workflows/wf_t1/agent-tabc.jsonl');
+    // 様子が届く前に結ばれた実行は、届いたときに出す
+    t.linkExternal('toolu_later', 'wf_t2');
+    t.putExternal({ ...run, runId: 'wf_t2' }, '/logs/s1/subagents/workflows/wf_t2');
+    expect(t.all().map((r) => r.toolUseId)).toEqual(['toolu_run', 'toolu_later']);
+    expect(t.agentLogFile('toolu_none', 'x')).toBeNull();
     t.dispose();
   });
 });
