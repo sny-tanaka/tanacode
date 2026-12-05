@@ -58,7 +58,7 @@ const BASH_NOTICE = [
 ].join('\n');
 
 function fakes() {
-  const workflows = { add: vi.fn(), notified: vi.fn() };
+  const workflows = { add: vi.fn(), notified: vi.fn(), linkExternal: vi.fn() };
   const subagents = { start: vi.fn(), resume: vi.fn(), finish: vi.fn(), notified: vi.fn(), handback: vi.fn() };
   const bashTasks = { start: vi.fn(), startMonitor: vi.fn(), event: vi.fn(), notified: vi.fn(), killed: vi.fn() };
   const router = new TaskRouter({
@@ -401,3 +401,22 @@ describe('taskNotificationOf', () => {
     expect(taskNotificationOf({ type: 'attachment', attachment: { type: 'file', filename: '/a' } })).toBeNull();
   });
 });
+
+describe('tanacode の run_workflow', () => {
+  it('結果の run_id と、run_workflow の tool_use ID を結ぶ。失敗した呼び出し・ほかのツールでは結ばない', () => {
+    const { router, workflows } = fakes();
+    feed(router, assistant([toolUse('toolu_run', 'mcp__tanacode-sessions__run_workflow', { name: 'flow' }), toolUse('toolu_x', 'mcp__tanacode-sessions__get_workflow', {})]));
+    feed(router, result('toolu_x', JSON.stringify({ run_id: 'wf_other' })));
+    feed(router, result('toolu_run', [{ type: 'text', text: JSON.stringify({ run_id: 'wf_abc123', status: 'running' }) }]));
+    expect(workflows.linkExternal.mock.calls).toEqual([['toolu_run', 'wf_abc123']]);
+    feed(router, assistant([toolUse('toolu_bad', 'mcp__tanacode-sessions__run_workflow', {})]));
+    feed(router, result('toolu_bad', 'Pass script, script_path or name.', undefined, true));
+    expect(workflows.linkExternal).toHaveBeenCalledTimes(1);
+    // 結果が JSON でない・run_id が無いものは結ばない
+    feed(router, assistant([toolUse('toolu_odd', 'mcp__tanacode-sessions__run_workflow', {}), toolUse('toolu_none', 'mcp__tanacode-sessions__run_workflow', {})]));
+    feed(router, result('toolu_odd', 'not json'));
+    feed(router, result('toolu_none', JSON.stringify({ status: 'running' })));
+    expect(workflows.linkExternal).toHaveBeenCalledTimes(1);
+  });
+});
+

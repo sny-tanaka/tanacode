@@ -842,11 +842,11 @@ describe('ワークスペースに追加するフォルダ', () => {
 });
 
 describe('アーカイブ・一覧から消す', () => {
-  it('アーカイブは、子セッションも含めてブラウザを閉じる。シェルを閉じるのは worktree を消すときだけ。返事は manager の結果', async () => {
+  it('アーカイブは、子孫のセッションも含めてブラウザを閉じる。シェルを閉じるのは worktree を消すときだけ。返事は manager の結果', async () => {
     await boot();
-    manager().childrenOf.mockReturnValue(['c1', 'c2']);
+    manager().descendantsOf.mockReturnValue(['c1', 'c2']);
     await expect(invoke(IpcChannel.SessionsArchive, 's1', { removeWorktree: false })).resolves.toEqual(call('manager.archive', 's1', { removeWorktree: false }));
-    expect(manager().childrenOf.mock.calls).toEqual([['s1']]);
+    expect(manager().descendantsOf.mock.calls).toEqual([['s1']]);
     expect(the('BrowserControl').forget.mock.calls).toEqual([['s1'], ['c1'], ['c2']]);
     await expect(invoke(IpcChannel.SessionsArchive, 's1')).resolves.toEqual(call('manager.archive', 's1', undefined));
     expect(the('ShellTerminals').killOwner).not.toHaveBeenCalled();
@@ -860,7 +860,7 @@ describe('アーカイブ・一覧から消す', () => {
   it('一覧から消すと、シェルとブラウザを閉じ、消えたセッション（子も）のチェックリストとウォークスルーを捨てる。残ったものは残す', async () => {
     await boot();
     const sessions = new Map<string, { id: string; archived: boolean }>(['s1', 'c1', 'c2', 'c3'].map((id) => [id, { id, archived: false }]));
-    manager().childrenOf.mockReturnValue(['c1', 'c2', 'c3']);
+    manager().descendantsOf.mockReturnValue(['c1', 'c2', 'c3']);
     manager().summary.mockImplementation((id: string) => sessions.get(id));
     // c1 は消え、c3 はアーカイブに残り、c2 は戻しておいた子として動き続ける（どれも manager が決めたもの）
     manager().remove.mockImplementation(async (id: string, options: unknown) => {
@@ -880,7 +880,7 @@ describe('アーカイブ・一覧から消す', () => {
 
   it('消せなかったら、チェックリストとウォークスルーは残す。ブラウザは、消そうとしたセッションと、アーカイブ済みの子のものだけを閉じる', async () => {
     await boot();
-    manager().childrenOf.mockReturnValue(['c1', 'c2']);
+    manager().descendantsOf.mockReturnValue(['c1', 'c2']);
     manager().summary.mockImplementation((id: string) => ({ id, archived: id !== 'c2' }));
     manager().remove.mockRejectedValue(new Error('worktree を消せません'));
     await expect(invoke(IpcChannel.SessionsRemove, 's1')).rejects.toThrow('worktree を消せません');

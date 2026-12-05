@@ -211,6 +211,8 @@ function fakeHost(cwd: string): SessionsHost {
   return {
     list: () => sessions,
     parentOf: () => null,
+    transcriptOf: () => null,
+    lastResult: () => null,
     stateOf: () => 'idle',
     modeOf: () => 'manual',
     currentModel: () => null,

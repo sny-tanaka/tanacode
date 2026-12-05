@@ -12,7 +12,16 @@ export function isWorking(s: SessionSummary, status: SessionStatus): boolean {
   return status === 'running' || status === 'starting' || s.attention !== null || s.backgroundTasks > 0;
 }
 
-// アーカイブしていない子セッション
-export function liveChildrenOf(sessions: SessionSummary[], id: string): SessionSummary[] {
-  return sessions.filter((s) => s.parentId === id && !s.archived);
+// アーカイブしていない子孫のセッション（子と孫。親と一緒にアーカイブされるもの）。アーカイブ済みの子の下の孫も
+// 一緒にアーカイブされるので、たどる。親子が輪になっていても止まる
+export function liveDescendantsOf(sessions: SessionSummary[], id: string): SessionSummary[] {
+  const found: SessionSummary[] = [];
+  const seen = new Set([id]);
+  for (let queue = [id]; queue.length > 0; ) {
+    const children = sessions.filter((s) => s.parentId !== undefined && s.parentId !== null && queue.includes(s.parentId) && !seen.has(s.id));
+    for (const child of children) seen.add(child.id);
+    found.push(...children.filter((s) => !s.archived));
+    queue = children.map((s) => s.id);
+  }
+  return found;
 }

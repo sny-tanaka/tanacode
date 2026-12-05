@@ -65,7 +65,7 @@ export function toolPermissionCommand(toolId: string, rule: ReturnType<typeof to
     const reason =
       toolId === sessionToolId('restart_app')
         ? t('main.hooks.restartGate')
-        : toolId === sessionToolId('start_session')
+        : toolId === sessionToolId('start_session') || toolId === sessionToolId('run_workflow')
           ? t('main.hooks.sessionsGate')
           : toolId === walkthroughToolId('post_walkthrough')
             ? t('main.hooks.postWalkthroughGate')

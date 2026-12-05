@@ -80,7 +80,7 @@ describe('McpSettingsDialog: ツールの表', () => {
     // 列: ツール名そのもの・一文の説明・選ぶ欄
     expect(within(row('start_session')).getAllByRole('cell').map((c) => c.textContent)).toEqual([
       'start_session',
-      '子セッションか、独立したセッションを始める（利用枠を使う）子セッションには出しません',
+      '子セッションか、独立したセッションを始める（利用枠を使う）孫のセッションには出しません',
       '毎回確認（既定）常に許可',
     ]);
     expect(optionTexts('screenshot')).toEqual(['毎回確認', '常に許可（既定）']);

@@ -20,7 +20,8 @@ import { restartNoticeText, type AppRestart, type AppUpdateInfo, type RestartNot
 import type { SessionsMcpLaunch } from './sessions-bridge';
 import { ChecklistControl } from './checklist-control';
 import { AutoCompact } from './auto-compact';
-import { loadedSettingsFiles } from './claude-config';
+import { claudeConfigDir, loadedSettingsFiles } from './claude-config';
+import { workflowRunOf } from './workflow-runner/runner';
 import { CompactNotice, type TurnNotice } from './compact-notice';
 import { PRECOMPACT_HOOK_REQUEST } from './checklist-bridge';
 import { OptimizedCompact } from './optimized-compact';
@@ -330,6 +331,8 @@ export class Profile {
       humanOnly: (id, request) => this.browser.humanOnly(id, request),
       askRulesAllowed: () => this.appSettings.parentAskRulesEnabled(),
       home: homedir(),
+      claudeDir: claudeConfigDir(this.claudeDir),
+      workflowChanged: (id, view) => manager.putTanacodeWorkflow(id, workflowRunOf(view), view.transcriptDir),
       scheduled: () => this.scheduled ?? null,
       report: (id, text) => this.reports.set(id, text),
       ...(appOptions
@@ -632,8 +635,8 @@ export class Profile {
 
   // セッションをアーカイブする。画面からのアーカイブも、親の Claude の end_session（sessions-control.ts）も、ここを通る
   archiveSession(id: string, options?: ArchiveOptions): Promise<WorktreeRemoval | null> {
-    // 子セッションも一緒にアーカイブされる
-    for (const target of [id, ...this.manager.childrenOf(id)]) this.browser.forget(target);
+    // 子孫のセッション（子と孫）も一緒にアーカイブされる
+    for (const target of [id, ...this.manager.descendantsOf(id)]) this.browser.forget(target);
     // worktree を消すときは、そのフォルダで開いたシェルも閉じる（消したフォルダに残らないように）。起動中の子を終えるときは、
     // worktree を残しても、準備のために動かしているもの（依存の install。持ち主はそのセッション）を止める
     if (options?.removeWorktree || options?.stopSetup) this.shells.killOwner(id);

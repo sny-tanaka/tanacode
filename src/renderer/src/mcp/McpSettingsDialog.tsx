@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { t, type MessageKey } from '@shared/i18n';
 import { mcpToolId, type McpServerDef, type McpTool, type McpToolGroup } from '@shared/mcp-tools';
-import { defaultToolPermission, hiddenFromChild, PERMISSION_SERVERS, type McpEnabled, type ToolPermission } from '@shared/tool-permissions';
+import { defaultToolPermission, hiddenFrom, PERMISSION_SERVERS, type McpEnabled, type ToolPermission } from '@shared/tool-permissions';
 import { errorMessage } from '../errorMessage';
 import { CloseIcon, IconButton } from '../icons';
 import { Toggle } from '../layout/Toggle';
@@ -125,7 +125,7 @@ export function McpSettingsDialog({ onClose }: { onClose: () => void }) {
                           def={server.def}
                           tool={tool}
                           disabled={!on}
-                          childHidden={hiddenFromChild(server, tool)}
+                          hidden={hiddenFrom(server, tool)}
                           permission={settings.permissions[mcpToolId(server.def.name, tool.name)]}
                           onChange={(permission) => void setPermission(mcpToolId(server.def.name, tool.name), permission)}
                         />
@@ -150,14 +150,14 @@ function ToolRow({
   def,
   tool,
   disabled,
-  childHidden,
+  hidden,
   permission,
   onChange,
 }: {
   def: McpServerDef;
   tool: McpTool;
   disabled: boolean;
-  childHidden: boolean;
+  hidden: 'child' | 'grandchild' | null;
   permission: ToolPermission | undefined;
   onChange: (permission: ToolPermission) => void;
 }) {
@@ -170,7 +170,7 @@ function ToolRow({
       </td>
       <td className="mcp-tool-desc">
         {t(`mcpSettings.desc.${def.labels}.${tool.name}` as MessageKey)}
-        {childHidden && <span className="mcp-tool-note">{t('mcpSettings.childHidden')}</span>}
+        {hidden && <span className="mcp-tool-note">{t(hidden === 'child' ? 'mcpSettings.childHidden' : 'mcpSettings.grandchildHidden')}</span>}
       </td>
       <td className="mcp-tool-confirm">
         <select

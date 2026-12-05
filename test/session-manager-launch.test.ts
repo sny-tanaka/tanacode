@@ -358,7 +358,7 @@ describe('アプリが足す MCP サーバー', () => {
     const servers = mcpOf(pipe.request.args).mcpServers;
     expect(Object.keys(servers)).toEqual(['tanacode-browser', 'tanacode-sessions', 'tanacode-checklist', 'tanacode-walkthrough']);
     expect(servers['tanacode-sessions'].env).toMatchObject({ TANACODE_SESSIONS_SESSION: id });
-    expect(servers['tanacode-sessions'].env.TANACODE_SESSIONS_CHILD).toBeUndefined();
+    expect(servers['tanacode-sessions'].env.TANACODE_SESSIONS_DEPTH).toBeUndefined();
     expect(servers['tanacode-checklist'].args).toEqual(['/Apps/out/main/checklist-mcp.js']);
     // JavaScript の実行の確認のフックは、Claude Code の環境で動くので、環境変数でも渡す
     expect(pipe.request.env).toMatchObject({ TANACODE_BROWSER_SOCKET: '/u/browser-mcp.sock', TANACODE_BROWSER_SESSION: id });
@@ -366,14 +366,18 @@ describe('アプリが足す MCP サーバー', () => {
     expect(pipe.request.env).toMatchObject({ TANACODE_CHECKLIST_SOCKET: '/u/checklist-mcp.sock', TANACODE_CHECKLIST_SESSION: id, TANACODE_CHECKLIST_SCRIPT: '/Apps/out/main/checklist-mcp.js' });
   });
 
-  it('子セッションには、子を動かすツールを見せない（読むだけのツール）。メニューでオフのものは足さない', () => {
+  it('セッションのツールは深さに合わせる（子は 1、孫は 2、ワークフローのエージェントは深さによらず末端の 2）。メニューでオフのものは足さない', () => {
     start({ sessionsMcp: () => launch('sessions-mcp') });
     const parent = app.create();
     const child = app.create({ mode: 'manual' }, parent.id);
-    expect(mcpOf(parent.pipe.request.args).mcpServers['tanacode-sessions'].env.TANACODE_SESSIONS_CHILD).toBeUndefined();
-    const servers = mcpOf(child.pipe.request.args).mcpServers;
-    expect(Object.keys(servers)).toEqual(['tanacode-sessions']);
-    expect(servers['tanacode-sessions'].env.TANACODE_SESSIONS_CHILD).toBe('1');
+    const grandchild = app.create({ mode: 'manual' }, child.id);
+    const agent = app.create({ mode: 'manual', workflowRun: 'wf_abcdef' }, parent.id);
+    const depthOf = (s: { pipe: { request: { args: string[] } } }) => mcpOf(s.pipe.request.args).mcpServers['tanacode-sessions'].env.TANACODE_SESSIONS_DEPTH;
+    expect(depthOf(parent)).toBeUndefined();
+    expect(depthOf(child)).toBe('1');
+    expect(depthOf(grandchild)).toBe('2');
+    expect(depthOf(agent)).toBe('2');
+    expect(Object.keys(mcpOf(child.pipe.request.args).mcpServers)).toEqual(['tanacode-sessions']);
     expect(child.pipe.request.env.TANACODE_BROWSER_SOCKET).toBeUndefined();
   });
 

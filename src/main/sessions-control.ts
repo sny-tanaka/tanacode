@@ -1,6 +1,7 @@
 import { lstat, open, realpath, stat } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { cpus } from 'node:os';
 import { isAbsolute, join, normalize, relative, sep } from 'node:path';
 import type { ChatEvent } from '@shared/chat';
 import { compactTriggerOf, lastPromptFromParent } from '@shared/optimized-compact';
@@ -13,12 +14,17 @@ import type { PendingElicitation } from '@shared/elicitation';
 import type { SubagentRun } from '@shared/subagent';
 import type { BashTask } from '@shared/task';
 import type { UsageLimitStop } from '@shared/usage-limit';
+import type { TurnResult } from './session-manager';
+import { WorkflowControl } from './workflow-runner/control';
+import type { RunView } from './workflow-runner/runner';
 import type { WorkflowRun } from '@shared/workflow';
 import {
+  canHaveChildren,
   canSee,
   EFFORTS,
   isBusy,
   MAX_REPORT_CHARS,
+  MAX_SESSION_DEPTH,
   MAX_WAKEUP_MINUTES,
   MAX_WAKEUPS,
   modeWithin,
@@ -26,6 +32,7 @@ import {
   PERMISSION_MODES,
   projectRootOf,
   SESSION_STATE_LABEL,
+  sessionDepth,
   sessionEventText,
   sessionTool,
   SWITCHABLE_MODES,
@@ -128,6 +135,9 @@ export type SessionsHost = {
   setRemoteControl(id: string, on: boolean): Promise<string | null>;
   // Remote Control を使えるか（開発版では使えない）
   remoteAvailable(): boolean;
+  // 会話ログのファイル（ワークフローの記録を、その隣に書く）と、最後に終わったターンの result（ワークフローの agent() の結果）
+  transcriptOf(id: string): string | null;
+  lastResult(id: string): TurnResult | null;
   // Remote Control が今つながっているか（null: つながるのを待っている。Claude Code が動いていなければ false）
   remoteConnectedOf(id: string): boolean | null;
   // 離席モードを切り替える（画面のスイッチと同じ。子は切り替えない: false）と、人の答えを待つ時間（ミリ秒）
@@ -153,6 +163,12 @@ type Deps = {
   askRulesAllowed?: () => boolean;
   // ホームのフォルダ（ここを開いたセッションに、ホームの下のすべてのセッションを見せないため）
   home: string;
+  // プロファイルの Claude Code の設定のフォルダ（ワークフローのスクリプトを名前で探す。無ければ ~/.claude）
+  claudeDir?: string | null;
+  // ワークフロー（run_workflow）の同時に動かすエージェントの上限（無ければ CPU の数から決める）
+  workflowConcurrency?: () => number;
+  // ワークフローの進み具合が変わった（画面に出す）
+  workflowChanged?: (callerId: string, view: RunView) => void;
   // 予約したメッセージ（自分への予約に使う）。予約は SessionsControl より後で作るので、取り出す関数で渡す
   scheduled?: () => WakeupHost | null;
   // ターンの終わりの通知に載せる報告を預ける（turn-reports.ts）
@@ -214,6 +230,11 @@ const WAKEUPS_UNSAVED =
 const ISO_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/i;
 // 起動が終わる前（予約・報告の受け手を作る前）に届いた呼び出しに返すもの
 const NOT_READY = 'tanacode has not finished starting up. Wait a moment and try again.';
+
+// ワークフローの同時に動かすエージェントの上限の既定（Claude Code の Workflow と同じ min(16, CPU の数 - 2)。1 以上）
+function defaultWorkflowConcurrency(): number {
+  return Math.max(1, Math.min(16, cpus().length - 2));
+}
 // 子が tanacode の更新・再起動を頼んだときに返すもの
 const CHILD_APP_REFUSAL = 'A child session cannot update or restart tanacode. Tell your parent session if it is needed.';
 // 送れなかった指示を親への知らせに入れる長さ（親が見分けて送り直せるように。知らせは 1 行なので、長いものは頭だけ）
@@ -309,6 +330,8 @@ export class SessionsControl {
   private readonly wakeupsUnsavedNoted = new Set<string>();
   private readonly unwatch: () => void;
   private readonly deps: Deps;
+  // ワークフロー（run_workflow）の実行
+  private readonly workflows: WorkflowControl | null;
   // 元の host（アプリ内ブラウザでの人の操作待ちを、browser に置き換えない）
   private readonly raw: SessionsHost;
 
@@ -317,6 +340,15 @@ export class SessionsControl {
     this.deps = { ...deps, host: withBrowserState(deps.host) };
     this.raw = deps.host;
     for (const s of deps.host.list()) this.trackState(s.id, this.deps.host.stateOf(s.id));
+    this.workflows = new WorkflowControl({
+      host: this.raw,
+      archive: (id) => deps.archive(id, { removeWorktree: false }),
+      finished: (callerId, view) => this.workflowFinished(callerId, view),
+      changed: deps.workflowChanged,
+      concurrency: deps.workflowConcurrency ?? defaultWorkflowConcurrency,
+      firstPromptTimeoutMs: FIRST_PROMPT_TIMEOUT_MS,
+      claudeDir: deps.claudeDir ?? join(deps.home, '.claude'),
+    });
     this.unwatch = this.deps.host.watchState((id) => this.stateChanged(id));
     this.notices = new SessionNotices({
       // 知らせを受け取れるか（親の手が空いているか）は、元の状態で見る
@@ -387,6 +419,12 @@ export class SessionsControl {
           return this.listWakeups(caller);
         case 'cancel_wakeup':
           return this.cancelWakeup(caller, args);
+        case 'run_workflow':
+          return await this.runWorkflow(caller, args);
+        case 'get_workflow':
+          return this.getWorkflow(caller, args);
+        case 'stop_workflow':
+          return this.stopWorkflow(caller, args);
         case 'report_result':
           return this.reportResult(caller, args);
         case 'set_away_mode':
@@ -411,8 +449,8 @@ export class SessionsControl {
     const branches = await Promise.all(list.map((s) => branchOf(s)));
     return json({
       self: caller.id,
-      // start_session の folder に選べる、ほかのフォルダ（子は始められないので出さない）
-      ...(caller.parentId ? {} : { start_folders: this.knownFolders().slice(0, MAX_START_FOLDERS) }),
+      // start_session の folder に選べる、ほかのフォルダ（子を始められない孫には出さない）
+      ...(canHaveChildren(this.depthOf(caller.id)) ? { start_folders: this.knownFolders().slice(0, MAX_START_FOLDERS) } : {}),
       sessions: list.map((s, i) => ({
         ...this.describe(s, caller),
         branch: branches[i],
@@ -528,13 +566,16 @@ export class SessionsControl {
 
   private async startSession(caller: SessionSummary, args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
     const { host } = this.deps;
-    if (caller.parentId) throw new ToolError('A child session cannot start sessions (only one level of children, and no independent sessions).');
+    // 孫まで（MAX_SESSION_DEPTH）。上限の深さのセッションには、子を作るツールを見せていないが、古い一覧を持つ Claude Code からの呼び出しも断る
+    if (!canHaveChildren(this.depthOf(caller.id))) throw new ToolError(`This session cannot start sessions: sessions can be nested only ${MAX_SESSION_DEPTH} levels deep (children and grandchildren).`);
     const prompt = stringArg(args.prompt);
     if (!prompt) throw new ToolError('prompt (the first instruction) is empty.');
     if (typeof args.worktree !== 'boolean') throw new ToolError('Pass worktree (whether to start in a new worktree) as true or false.');
     if (args.independent !== undefined && typeof args.independent !== 'boolean') throw new ToolError('Pass independent as true or false.');
     // 独立したセッション: 親のない、ふつうのセッションとして始める（人が動かす。このセッションからは指示も中断もできない）
     const independent = args.independent === true;
+    // 子は独立したセッションを始められない（人に頼まれて始めるもので、子は人と話さない）
+    if (independent && caller.parentId) throw new ToolError('A child session cannot start independent sessions: only the session the user runs can.');
     const folder = await this.folderFor(caller, args.folder, args.worktree);
     // 権限モードは、このセッションより強くできない（親を通じて、人が許していない操作を通さないため）
     const limit = host.modeOf(caller.id) ?? 'manual';
@@ -606,6 +647,87 @@ export class SessionsControl {
     const rules = independent || signal?.aborted ? null : (host.takeParentRules?.(caller.id) ?? null);
     const used = result.content.reduce((sum, c) => sum + (c.type === 'text' ? c.text.length : 0), 0);
     return rules ? { content: [...result.content, { type: 'text', text: parentRulesResult(rules, used) }] } : result;
+  }
+
+  // --- ワークフロー（run_workflow）---
+
+  private async runWorkflow(caller: SessionSummary, args: Record<string, unknown>): Promise<ToolResult> {
+    const workflows = this.workflows;
+    if (!workflows) throw new ToolError(NOT_READY);
+    if (!canHaveChildren(this.depthOf(caller.id))) throw new ToolError(`This session cannot run workflows: each agent() runs as a child session, and sessions can be nested only ${MAX_SESSION_DEPTH} levels deep.`);
+    const given = ['script', 'script_path', 'name'].filter((k) => args[k] !== undefined);
+    if (given.length > 1) throw new ToolError('Pass only one of script, script_path and name.');
+    for (const k of ['script', 'script_path', 'name', 'resume_from_run_id']) {
+      if (args[k] !== undefined && (typeof args[k] !== 'string' || !(args[k] as string).trim())) throw new ToolError(`Pass ${k} as a non-empty string.`);
+    }
+    if (given.length === 0 && args.resume_from_run_id === undefined) throw new ToolError('Pass script, script_path or name.');
+    const view = workflows.start(caller, {
+      script: args.script as string | undefined,
+      scriptPath: args.script_path as string | undefined,
+      name: args.name as string | undefined,
+      args: args.args,
+      resumeFromRunId: args.resume_from_run_id as string | undefined,
+      userRequest: await this.userRequestOf(caller.id),
+      claudeDir: this.deps.claudeDir ?? join(this.deps.home, '.claude'),
+    });
+    return json({
+      run_id: view.runId,
+      name: view.name,
+      status: view.status,
+      transcript_dir: view.transcriptDir,
+      script_path: view.scriptPath,
+      note: 'The run goes on in tanacode. A notice arrives in this session when it ends: end your turn and wait for it (do not wait synchronously). Check it with get_workflow.',
+    });
+  }
+
+  private getWorkflow(caller: SessionSummary, args: Record<string, unknown>): ToolResult {
+    const workflows = this.workflows;
+    if (!workflows) throw new ToolError(NOT_READY);
+    if (args.run_id === undefined) {
+      return json({ runs: workflows.list(caller.id).map((v) => ({ run_id: v.runId, name: v.name, status: v.status, agents: v.agents.length })) });
+    }
+    const view = workflows.get(caller.id, stringArg(args.run_id));
+    if (!view) throw new ToolError(`No workflow run ${stringArg(args.run_id)} was started in this session (since tanacode started).`);
+    const max = Math.min(200_000, Math.max(1000, typeof args.max_result_chars === 'number' ? args.max_result_chars : 20_000));
+    const result = view.result === null ? null : JSON.stringify(view.result);
+    return json({
+      run_id: view.runId,
+      name: view.name,
+      status: view.status,
+      agents: view.agents.map((a) => ({ label: a.label, phase: a.phase, state: a.state, session_id: a.sessionId })),
+      logs: view.logs,
+      result: result === null ? null : result.length > max ? `${clip(result, max)}` : view.result,
+      ...(result && result.length > max ? { result_truncated: result.length } : {}),
+      error: view.error,
+      transcript_dir: view.transcriptDir,
+      script_path: view.scriptPath,
+    });
+  }
+
+  private stopWorkflow(caller: SessionSummary, args: Record<string, unknown>): ToolResult {
+    const workflows = this.workflows;
+    if (!workflows) throw new ToolError(NOT_READY);
+    const runId = stringArg(args.run_id);
+    const view = workflows.get(caller.id, runId);
+    if (!view) throw new ToolError(`No workflow run ${runId} was started in this session (since tanacode started).`);
+    if (view.status !== 'running') return json({ run_id: runId, status: view.status, stopped: false, note: 'The run has already ended.' });
+    workflows.stop(caller.id, runId);
+    return json({ run_id: runId, stopped: true, note: 'Its agents are being interrupted. A notice arrives when the run ends.' });
+  }
+
+  // このターンを始めた発言（人の発言か、親の指示の本文）。ワークフローのエージェントに、ユーザーの依頼として中継する
+  private async userRequestOf(id: string): Promise<string | null> {
+    const events = await this.deps.host.conversation(id);
+    const user = lastOf(withoutCompaction(events), isUser);
+    if (!user) return null;
+    const text = user.text.trim();
+    return text || null;
+  }
+
+  // ワークフローの実行が終わった。呼び出し元に知らせる（子の知らせと同じ列。手が空いたら届く）
+  private workflowFinished(callerId: string, view: RunView): void {
+    const key = `workflow:${view.runId}`;
+    this.notices.add(callerId, key, { child: callerId, state: 'idle', at: Date.now(), workflow: { runId: view.runId, name: view.name, status: view.status, error: view.error } });
   }
 
   // start_session の agent（エージェント定義の名前）。省けば null。Claude Code がその名前の定義を読めなければ断る
@@ -1254,7 +1376,10 @@ export class SessionsControl {
     // 作業していた子のターンが終わったとき（起動中から手が空いたのは、作業を終えたのではない。アプリを起動し直して引き継いだときなど）。
     // 裏のタスクの完了待ちの子が、人の対応待ちになったとき（裏のサブエージェントが、ブラウザでの操作・許可・質問を頼んだ）も知らせる
     const asked = before === 'background' && (state === 'browser' || state === 'permission' || state === 'question');
-    if (parentId && (before === 'working' || asked) && state && NOTIFY_STATES.has(state)) void this.queueNotice(id, parentId, state);
+    // ワークフローの agent() のセッションは、親に知らせない（実行器が終わりを待ち、実行の終わりをまとめて知らせる）
+    const workflowAgent = !!this.summary(id)?.workflowRun;
+    if (workflowAgent) this.workflows?.stateChanged(id, state);
+    if (parentId && !workflowAgent && (before === 'working' || asked) && state && NOTIFY_STATES.has(state)) void this.queueNotice(id, parentId, state);
     // ターンが終わったのに知らせを作らなかったとき（ブラウザでの操作待ちから手が空いた・ターミナルモードを通ったなど）は、止めた印を片付ける
     else if (!state || TURN_ENDED_STATES.has(state)) this.stopped.delete(id);
   }
@@ -1302,7 +1427,7 @@ export class SessionsControl {
     const all = this.deps.host.list();
     // 子の状態の知らせは、親がもう読んだものを除く（予約・最初の指示を送れなかった知らせは、子の状態からは分からないので除かない）
     const childOf = ([key, event]: [string, ChildNotice]) => event.child ?? key;
-    const notices = [...queue].filter((item) => item[1].scheduled || item[1].firstPrompt !== undefined || item[1].sendFailed || (this.observedAt.get(`${parentId}:${childOf(item)}`) ?? 0) < item[1].at);
+    const notices = [...queue].filter((item) => item[1].workflow || item[1].scheduled || item[1].firstPrompt !== undefined || item[1].sendFailed || (this.observedAt.get(`${parentId}:${childOf(item)}`) ?? 0) < item[1].at);
     if (notices.length === 0) return null;
     for (const [key, event] of notices) if (event.state === 'background' && !event.limit && !event.child) this.backgroundTold.add(`${parentId}:${key}`);
     const message = [
@@ -1310,6 +1435,7 @@ export class SessionsControl {
         const [, event] = item;
         const child = childOf(item);
         const summary = all.find((s) => s.id === child);
+        if (event.workflow) return workflowNoticeText(event.workflow);
         if (event.scheduled) return scheduledTroubleText(summary, child, event.scheduled);
         // 前のバージョンが残した知らせには、指示の文が無い
         if (event.firstPrompt !== undefined && event.firstMessage === undefined) return t('tools.notice.childFirstPromptFailed', { ...nameParams(summary, child), reason: event.firstPrompt });
@@ -1384,6 +1510,12 @@ export class SessionsControl {
   // 選べるのは、このセッションのリポジトリの中か、このプロファイルのセッションのフォルダだけ（人が開いたことのない場所で Claude Code を動かさせない）。
   // 別のリポジトリのフォルダも選べるが、そこの会話が読めるようにはならない（見える範囲は canSee のまま）。
   // シンボリックリンクは解いてから比べる（リポジトリの中のリンクから、外のフォルダで始めさせない）
+  // セッションの深さ（人が動かすセッションは 0）。ワークフローの agent() のセッションは、深さによらず末端（子を作れない）
+  private depthOf(id: string): number {
+    if (this.summary(id)?.workflowRun) return MAX_SESSION_DEPTH;
+    return sessionDepth(id, (s) => this.deps.host.parentOf(s));
+  }
+
   private async folderFor(caller: SessionSummary, raw: unknown, worktree: boolean): Promise<string> {
     const root = projectRootOf(caller);
     const given = stringArg(raw);
@@ -2091,7 +2223,14 @@ type ChildNotice = {
   firstPrompt?: string;
   firstMessage?: string;
   sendFailed?: { message: string; reason: string };
+  // ワークフローの実行が終わった（run_workflow）
+  workflow?: { runId: string; name: string; status: string; error: string | null };
 };
+
+function workflowNoticeText(run: { runId: string; name: string; status: string; error: string | null }): string {
+  const base = `The workflow "${run.name}" (${run.runId}) has ${run.status === 'completed' ? 'completed' : run.status === 'killed' ? 'been stopped' : 'failed'}.`;
+  return `${base}${run.error && run.status !== 'killed' ? ` Error: ${clip(run.error, 500)}` : ''} Read its result with get_workflow.`;
+}
 
 // 最後のターンが、プランの利用枠に当たって止まったなら、その知らせ（あきらめた API エラーのあとに、応答もツールの呼び出しも無い）
 function usageLimitStopOf(events: ChatEvent[]): UsageLimitStop | null {

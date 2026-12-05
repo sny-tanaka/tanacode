@@ -1,7 +1,7 @@
 import { BROWSER_MCP } from './browser-tools';
 import { CHECKLIST_MCP } from './checklist-tools';
 import { mcpToolId, type McpServerDef, type McpTool, type McpToolGroup } from './mcp-tools';
-import { SESSIONS_MCP, SESSIONS_MCP_FOR_CHILD } from './session-tools';
+import { SESSIONS_MCP, SESSIONS_MCP_FOR_CHILD, SESSIONS_MCP_FOR_LEAF } from './session-tools';
 import { TERMINAL_MCP, TERMINAL_MCP_FOR_CHILD } from './terminal-tools';
 import { WALKTHROUGH_MCP } from './walkthrough-tools';
 
@@ -22,10 +22,12 @@ export type McpEnabled = Record<McpToolGroup, boolean>;
 // - remote: localhost 以外のページでだけ確認を出させる。localhost では確認なし（evaluate）。既定は「毎回確認」（localhost 以外のページで）
 export type ToolDefaultRule = 'allowed' | 'act' | 'always' | 'outside' | 'remote';
 
-// 設定の画面に並べる順。child: 子セッションに足す定義（無ければ、子にも同じツールを出す）
-export const PERMISSION_SERVERS: { def: McpServerDef; child?: McpServerDef }[] = [
+// 設定の画面に並べる順。child: 子セッションに足す定義（無ければ、子にも同じツールを出す）/
+// leaf: 子を作れない深さのセッション（孫）に足す定義（無ければ、child と同じ）
+export type PermissionServer = { def: McpServerDef; child?: McpServerDef; leaf?: McpServerDef };
+export const PERMISSION_SERVERS: PermissionServer[] = [
   { def: BROWSER_MCP },
-  { def: SESSIONS_MCP, child: SESSIONS_MCP_FOR_CHILD },
+  { def: SESSIONS_MCP, child: SESSIONS_MCP_FOR_CHILD, leaf: SESSIONS_MCP_FOR_LEAF },
   { def: CHECKLIST_MCP },
   { def: WALKTHROUGH_MCP },
   { def: TERMINAL_MCP, child: TERMINAL_MCP_FOR_CHILD },
@@ -33,6 +35,7 @@ export const PERMISSION_SERVERS: { def: McpServerDef; child?: McpServerDef }[] =
 
 const ALWAYS_ASK = new Set([
   mcpToolId(SESSIONS_MCP.name, 'start_session'),
+  mcpToolId(SESSIONS_MCP.name, 'run_workflow'),
   mcpToolId(SESSIONS_MCP.name, 'restart_app'),
   mcpToolId(TERMINAL_MCP.name, 'type_in_terminal'),
   mcpToolId(WALKTHROUGH_MCP.name, 'post_walkthrough'),
@@ -52,9 +55,11 @@ export function defaultToolPermission(def: McpServerDef, tool: McpTool): ToolPer
   return rule === 'allowed' || rule === 'act' ? 'allow' : 'ask';
 }
 
-// 子セッションに出さないツールか
-export function hiddenFromChild(server: { def: McpServerDef; child?: McpServerDef }, tool: McpTool): boolean {
-  return !!server.child && !server.child.tools.some((t) => t.name === tool.name);
+// 子セッションに出さないツールか。child: 子（深さ 1）に出さない / grandchild: 子には出すが、孫には出さない / null: どちらにも出す
+export function hiddenFrom(server: PermissionServer, tool: McpTool): 'child' | 'grandchild' | null {
+  const has = (def: McpServerDef | undefined) => !def || def.tools.some((t) => t.name === tool.name);
+  if (!has(server.child)) return 'child';
+  return has(server.leaf ?? server.child) ? null : 'grandchild';
 }
 
 // 全部のツールの ID と、既定の許可

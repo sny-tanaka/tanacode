@@ -26,6 +26,12 @@ export type SessionRecord = {
   // 起動時に --agent で渡すエージェント定義の名前（start_session の agent）。再開（--resume）・起こし直しでも同じ役で起動する。
   // 無いもの・null は役なし
   agent?: string | null;
+  // 起動時に --json-schema で渡す JSON Schema（tanacode のワークフローの agent() の schema）。再開・起こし直しでも同じものを渡す。無いもの・null は渡さない
+  jsonSchema?: Record<string, unknown> | null;
+  // 起動時に --agents で渡すエージェント定義（ワークフローの agent() の schema のために、定義の tools に StructuredOutput を足したもの）
+  agentsOverride?: Record<string, unknown> | null;
+  // tanacode のワークフロー（run_workflow）の agent() のために起動したセッションなら、その実行の ID。子を作れず（深さによらず末端）、親に知らせない
+  workflowRun?: string | null;
   // Remote Control を使うか。無いもの（この指定ができる前のセッション）は使う
   remoteControl?: boolean;
   // 最適化圧縮を自動で始めるか。無いもの（新しいセッション・この指定ができる前のセッション）はオン

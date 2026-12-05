@@ -90,14 +90,39 @@ export class WorkflowTracker {
 
   constructor(private readonly onChange: (runs: WorkflowRun[]) => void) {}
 
+  // tanacode が動かしたワークフロー（run_workflow）。runId ごとの今の様子と、それを起動した run_workflow の tool_use ID
+  private readonly external = new Map<string, WorkflowRun>();
+  private readonly externalToolUse = new Map<string, string>();
+  private readonly externalDirs = new Map<string, string>();
+
   all(): WorkflowRun[] {
-    return [...this.runs.values()].map((t) => t.run);
+    return [...[...this.runs.values()].map((t) => t.run), ...[...this.external.values()].filter((r) => r.toolUseId)];
+  }
+
+  // tanacode が動かしたワークフローの様子（sessions-control.ts から）。起動した tool_use ID が分かるまでは、画面に出さない
+  putExternal(run: Omit<WorkflowRun, 'toolUseId'>, transcriptDir: string): void {
+    this.externalDirs.set(run.runId, transcriptDir);
+    this.external.set(run.runId, { ...run, toolUseId: this.externalToolUse.get(run.runId) ?? '' });
+    this.onChange(this.all());
+  }
+
+  // run_workflow の結果の行（会話ログ）で、run_id と tool_use ID を結ぶ
+  linkExternal(toolUseId: string, runId: string): void {
+    this.externalToolUse.set(runId, toolUseId);
+    const run = this.external.get(runId);
+    if (!run) return;
+    this.external.set(runId, { ...run, toolUseId });
+    this.onChange(this.all());
   }
 
   // ワークフローのエージェントの会話ログ
   agentLogFile(toolUseId: string, agentId: string): string | null {
     const t = this.runs.get(toolUseId);
-    return t ? join(t.launch.transcriptDir, `agent-${agentId}.jsonl`) : null;
+    if (t) return join(t.launch.transcriptDir, `agent-${agentId}.jsonl`);
+    // tanacode が動かしたワークフローのエージェントの会話ログ（そのセッションの会話ログへのリンク）
+    const external = [...this.external.values()].find((r) => r.toolUseId === toolUseId);
+    const dir = external ? this.externalDirs.get(external.runId) : undefined;
+    return dir ? join(dir, `agent-${agentId}.jsonl`) : null;
   }
 
   // fromHistory: 再開時に読み直した過去の会話。以前の Claude Code で起動したものなので、完了の記録が無ければ止まっている

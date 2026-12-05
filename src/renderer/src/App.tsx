@@ -35,7 +35,7 @@ import { NewSessionPane } from './sessions/NewSessionPane';
 import { Sidebar } from './sessions/Sidebar';
 import { WorktreeCleanupDialog } from './sessions/WorktreeCleanupDialog';
 import { WorktreeDialog } from './sessions/WorktreeDialog';
-import { isWorking, liveChildrenOf } from './sessions/sessionTree';
+import { isWorking, liveDescendantsOf } from './sessions/sessionTree';
 import { pendingFolder, preparingLabel, removalNotes } from './sessions/worktree';
 import { useHiddenFolders } from './sessions/useHiddenFolders';
 import { useSessions } from './sessions/useSessions';
@@ -943,8 +943,8 @@ export function App() {
   const archiveSession = useCallback(
     (id: string) => {
       const list = sessionsRef.current ?? [];
-      // 親をアーカイブすると、子セッションも一緒にアーカイブされる（子の worktree は残る）。アクティブな子があれば、先に確かめる
-      const children = liveChildrenOf(list, id);
+      // 親をアーカイブすると、子孫のセッション（子と孫）も一緒にアーカイブされる（子の worktree は残る）。アクティブな子孫があれば、先に確かめる
+      const children = liveDescendantsOf(list, id);
       const working = children.filter((c) => isWorking(c, statusOf(c.id))).length;
       const question =
         working > 0

@@ -549,6 +549,9 @@
       "schedule_wakeup": "自分に予約",
       "list_wakeups": "予約を読む",
       "cancel_wakeup": "予約を取り消す",
+      "run_workflow": "ワークフローを動かす",
+      "get_workflow": "ワークフローの様子を見る",
+      "stop_workflow": "ワークフローを止める",
       "report_result": "結果を報告",
       "set_away_mode": "離席モード",
       "get_app_update": "tanacode の更新を確かめる",
@@ -1213,6 +1216,7 @@
     "withDefault": "{label}（既定）",
     "choiceLabel": "{tool} の確認",
     "childHidden": "子セッションには出しません",
+    "grandchildHidden": "孫のセッションには出しません",
     "closeTip": "閉じる（Esc）",
     "desc": {
       "browser": {
@@ -1261,6 +1265,9 @@
         "schedule_wakeup": "あとで続きを頼む予約を、自分に入れる",
         "list_wakeups": "自分への予約を読む",
         "cancel_wakeup": "自分への予約を取り消す",
+        "run_workflow": "ワークフローのスクリプトを、agent() ごとに子セッションを起動して動かす",
+        "get_workflow": "動かしたワークフローの様子と結果を読む",
+        "stop_workflow": "動かしているワークフローを止める",
         "report_result": "ターンの終わりの通知に載せる報告を書く",
         "set_away_mode": "離席モードを入り・切りする",
         "get_app_update": "tanacode の新しいバージョンがあるかを確かめる",

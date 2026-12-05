@@ -1146,6 +1146,7 @@ exports[`MCP サーバー tanacode-sessions の定義 > ツールの名前・種
     "mcp__tanacode-sessions__schedule_wakeup",
     "mcp__tanacode-sessions__list_wakeups",
     "mcp__tanacode-sessions__cancel_wakeup",
+    "mcp__tanacode-sessions__get_workflow",
     "mcp__tanacode-sessions__report_result",
     "mcp__tanacode-sessions__set_away_mode",
     "mcp__tanacode-sessions__get_app_update",
@@ -1549,6 +1550,70 @@ exports[`MCP サーバー tanacode-sessions の定義 > ツールの名前・種
       "kind": "instruct",
       "label": "予約を取り消す",
       "name": "cancel_wakeup",
+    },
+    {
+      "inputSchema": {
+        "properties": {
+          "args": {
+            "type": [
+              "object",
+              "array",
+              "string",
+              "number",
+              "boolean",
+              "null",
+            ],
+          },
+          "name": {
+            "type": "string",
+          },
+          "resume_from_run_id": {
+            "type": "string",
+          },
+          "script": {
+            "type": "string",
+          },
+          "script_path": {
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "kind": "act",
+      "label": "ワークフローを動かす",
+      "name": "run_workflow",
+    },
+    {
+      "inputSchema": {
+        "properties": {
+          "max_result_chars": {
+            "type": "number",
+          },
+          "run_id": {
+            "type": "string",
+          },
+        },
+        "type": "object",
+      },
+      "kind": "read",
+      "label": "ワークフローの様子を見る",
+      "name": "get_workflow",
+    },
+    {
+      "inputSchema": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "run_id",
+        ],
+        "type": "object",
+      },
+      "kind": "act",
+      "label": "ワークフローを止める",
+      "name": "stop_workflow",
     },
     {
       "inputSchema": {

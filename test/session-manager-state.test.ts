@@ -79,7 +79,12 @@ describe('一覧と記録の読み取り', () => {
     expect(app.manager.parentOf('nope')).toBeNull();
     expect(app.manager.childrenOf(parent.id)).toEqual([child.id]);
     expect(app.manager.childrenOf(child.id)).toEqual([]);
-    expect(app.manager.claudeSessionIds()).toEqual(new Set([parent.pipe.arg('--session-id'), child.pipe.arg('--session-id')]));
+    // 子孫は、子と孫をたどる
+    const grandchild = app.create({ mode: 'manual' }, child.id);
+    expect(app.manager.childrenOf(parent.id)).toEqual([child.id]);
+    expect(app.manager.descendantsOf(parent.id)).toEqual([child.id, grandchild.id]);
+    expect(app.manager.descendantsOf(grandchild.id)).toEqual([]);
+    expect(app.manager.claudeSessionIds()).toEqual(new Set([parent.pipe.arg('--session-id'), child.pipe.arg('--session-id'), grandchild.pipe.arg('--session-id')]));
     expect(app.manager.transcriptOf(parent.id)).toBe(app.transcript(parent.id));
     expect(app.manager.transcriptOf('nope')).toBeNull();
     expect(app.manager.summary(child.id)?.parentId).toBe(parent.id);
