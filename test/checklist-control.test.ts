@@ -618,6 +618,33 @@ describe('チェックリストを使い続けさせるフックへの返事', (
     expect(lateIn(first(await call('hook:prompt', { conversation: 'C5' })))).toBe(missed(4));
   });
 
+  it('最適化圧縮の再開の文（resume）には、何も返さない（再開の文に決定事項と「いまの状態」のカードが入っている）。前の会話で数えたターンも消す。ふつうの発言では、今までどおり返す', async () => {
+    await call('card_add', { list: 'やること', list_description: '作業', cards: [{ title: '税率を変える' }] });
+    await call('hook:stop', { ...worked, conversation: 'C1' });
+    expect(first(await call('hook:prompt', { turn: 0, checklist: 0, conversation: 'C2', resume: true }))).toBe('');
+    // 再開のあとのふつうの発言には、いつもの知らせを返す。前の会話の分は、もう頼まない
+    const next = first(await call('hook:prompt', { turn: 0, checklist: 0, conversation: 'C2' }));
+    expect(next).toContain('- [ ] #1 税率を変える');
+    expect(lateIn(next)).toBeNull();
+    // 同じ会話で数えたものも、再開の文では渡さずに消す
+    await call('hook:stop', worked);
+    expect(first(await call('hook:prompt', { resume: true }))).toBe('');
+    expect(await late()).toBeNull();
+    // true でない値は、ふつうの発言として扱う
+    expect(first(await call('hook:prompt', { resume: 'true' }))).toContain('- [ ] #1 税率を変える');
+    // 圧縮のあとの知らせ（compact）は、resume が付いていても返す（フックは発言にしか付けないが、念のため）
+    expect(first(await call('hook:compact', { resume: true }))).toContain('The conversation was just compacted.');
+  });
+
+  it('再開の文でも、離席中の決まり（extraReminder）は足す', async () => {
+    const c = new ChecklistControl({ store, host, enabled: () => true, extraReminder: (id) => (id === ME ? '<tanacode-away-mode>away</tanacode-away-mode>' : null) });
+    try {
+      expect(first(await c.handle(ME, 'hook:prompt', { resume: true }))).toBe('<tanacode-away-mode>away</tanacode-away-mode>');
+    } finally {
+      c.dispose();
+    }
+  });
+
   it('Claude Code の圧縮のあとの知らせでも頼んで消す（次の発言まで待つと、細部が要約で消えている）', async () => {
     await call('hook:stop', worked);
     const compact = first(await call('hook:compact', {}));

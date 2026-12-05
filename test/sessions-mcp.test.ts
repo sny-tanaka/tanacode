@@ -14,7 +14,7 @@ import type { BashTask } from '../src/shared/task';
 import type { WorkflowRun } from '../src/shared/workflow';
 import type { McpServerDef } from '../src/shared/mcp-tools';
 import type { TurnResult } from '../src/main/session-manager';
-import { autoHandoffText, handoffText, parseCompactMessage, resumeText, type AutoCompactTrigger, type CarriedMessage } from '../src/shared/optimized-compact';
+import { autoHandoffText, handoffText, parseCompactMessage, resumeText, type AutoCompactTrigger } from '../src/shared/optimized-compact';
 import type { CustomPrompts } from '../src/shared/prompts';
 import { outwardHost, outwardState } from '../src/main/outward-state';
 import {
@@ -2752,8 +2752,8 @@ describe('ツールの実行（SessionsControl）', () => {
     let n = 0;
     // 会話ログから作る知らせと同じく、全文（囲みの中）と、囲みの属性から読んだ始まり方を持たせる
     const parsed = (text: string) => {
-      const { body, trigger } = parseCompactMessage(text)!;
-      return { detail: body, trigger };
+      const { body, trigger, fromParent } = parseCompactMessage(text)!;
+      return { detail: body, trigger, ...(fromParent ? { fromParent } : {}) };
     };
     // prompts: 利用者が変えた文（無ければ既定の文）
     const handoffNotice = (auto: AutoCompactTrigger | null, prompts: CustomPrompts = {}): ChatEvent => ({
@@ -2763,12 +2763,13 @@ describe('ツールの実行（SessionsControl）', () => {
       compact: 'handoff',
       ...parsed(auto ? autoHandoffText(auto, prompts) : handoffText(prompts)),
     });
-    const resumeNotice = (auto: AutoCompactTrigger | null, over: { messages?: CarriedMessage[]; reply?: string; prompts?: CustomPrompts } = {}): ChatEvent => ({
+    // fromParent: 切り替える前の最後の指示が親からだった（再開の文の囲みの属性 from-parent）
+    const resumeNotice = (auto: AutoCompactTrigger | null, over: { fromParent?: boolean; prompts?: CustomPrompts } = {}): ChatEvent => ({
       type: 'notice',
       id: `r${n++}`,
       text: '再開',
       compact: 'resume',
-      ...parsed(resumeText({ lists: [], messages: over.messages ?? [], tasks: [], reply: over.reply, prompts: over.prompts, ...(auto ? { auto } : {}) })),
+      ...parsed(resumeText({ lists: [], tasks: [], fromParent: over.fromParent, prompts: over.prompts, ...(auto ? { auto } : {}) })),
     });
     const said = (text: string): ChatEvent => ({ type: 'assistant-text', id: `a${n++}`, text });
     const push = (...events: ChatEvent[]) => host.events.set(CHILD, [...(host.events.get(CHILD) ?? []), ...events]);
@@ -3027,31 +3028,47 @@ describe('ツールの実行（SessionsControl）', () => {
       expect(notices()).toHaveLength(2);
     });
 
-    it('アプリを起動し直したあと（切り替える前の会話が手元に無い）は、再開の文に入っている発言と最後の応答で補う', async () => {
-      const carried = [{ text: '人の発言', fromParent: false }, { text: '税率を可変にして', fromParent: true }];
-      // ターンの終わりの切り替え: 最後の応答は、再開の文の中
-      host.events.set(CHILD, [resumeNotice({ percent: 85, midTurn: false }, { messages: carried, reply: 'A 案と B 案があります' }), said('引き継ぎました'), { type: 'turn-end' }]);
-      expect(await status()).toMatchObject({ last_prompt: { from: 'parent', text: '税率を可変にして' }, last_response: 'A 案と B 案があります' });
+    it('アプリを起動し直したあと（切り替える前の会話が手元に無い）は、再開の文の囲みの印で、親の指示の作業かを見分ける。最後の指示と応答は補わない', async () => {
+      // ターンの終わりの切り替え: 再開の文には、前の会話の発言も応答も入っていない
+      host.events.set(CHILD, [resumeNotice({ percent: 85, midTurn: false }, { fromParent: true }), said('引き継ぎました'), { type: 'turn-end' }]);
+      expect(await status()).toMatchObject({ last_prompt: null, last_response: null });
       host.set(CHILD, 'idle');
       await settle();
       expect(notices()).toEqual([]);
-      // 途中で止めた切り替え: 続きの応答は会話にある。親の指示の作業だと、発言の原文で分かる
+      // 途中で止めた切り替え: 続きの応答は会話にある。親の指示の作業だと、囲みの印（from-parent）で分かる
       host.set(CHILD, 'working');
-      host.events.set(CHILD, [resumeNotice({ percent: 91, midTurn: true }, { messages: carried }), said('続きを終えました'), { type: 'turn-end' }]);
+      host.events.set(CHILD, [resumeNotice({ percent: 91, midTurn: true }, { fromParent: true }), said('続きを終えました'), { type: 'turn-end' }]);
       host.set(CHILD, 'idle');
       await settle();
       expect(notices()).toHaveLength(1);
-      expect(await status()).toMatchObject({ last_prompt: { from: 'parent', text: '税率を可変にして' }, last_response: '続きを終えました' });
-      // 最後の発言が人のものなら、親には知らせない。発言も応答も無ければ、空
+      expect(await status()).toMatchObject({ last_prompt: null, last_response: '続きを終えました' });
+      // 印が無ければ（最後の指示が人のもの）、親には知らせない
       host.submitted = [];
       host.set(CHILD, 'working');
-      host.events.set(CHILD, [resumeNotice({ percent: 91, midTurn: true }, { messages: [carried[0]] }), said('続き'), { type: 'turn-end' }]);
+      host.events.set(CHILD, [resumeNotice({ percent: 91, midTurn: true }), said('続き'), { type: 'turn-end' }]);
       host.set(CHILD, 'idle');
       await settle();
       expect(notices()).toEqual([]);
-      expect((await status()).last_prompt).toEqual({ from: 'human', text: '人の発言' });
+      expect((await status()).last_prompt).toBeNull();
       host.events.set(CHILD, [resumeNotice(null), { type: 'turn-end' }]);
       expect(await status()).toMatchObject({ last_prompt: null, last_response: null });
+    });
+
+    it('起動し直したあとに、前のバージョンの再開の文（属性が無く、発言の原文が入っている）しか無くても、最後の <user-message from=…> で親の指示の作業かを見分ける', async () => {
+      const legacyDetail = (from: boolean) =>
+        `指示の文\n\n# What the user said in the previous conversation (a record, not a new request)\n説明\n<user-message>\n人の発言\n</user-message>${from ? '\n<user-message from="the Claude in the parent session">\n税率を可変にして\n</user-message>' : ''}`;
+      const legacy = (from: boolean): ChatEvent => ({ type: 'notice', id: `r${n++}`, text: '再開', compact: 'resume', detail: legacyDetail(from), trigger: { percent: 91, midTurn: true } });
+      host.set(CHILD, 'working');
+      host.events.set(CHILD, [legacy(true), said('続きを終えました'), { type: 'turn-end' }]);
+      host.set(CHILD, 'idle');
+      await settle();
+      expect(notices()).toHaveLength(1);
+      host.submitted = [];
+      host.set(CHILD, 'working');
+      host.events.set(CHILD, [legacy(false), said('続き'), { type: 'turn-end' }]);
+      host.set(CHILD, 'idle');
+      await settle();
+      expect(notices()).toEqual([]);
     });
 
     it('親が流れの途中のとき、子の知らせは流れが終わるまで待つ（仕上げと /clear の間・/clear と再開の文の間に割り込まない）', async () => {

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { checklistToolId } from '../src/shared/checklist-tools';
+import { handoffText, RESUME_TAG, resumeText } from '../src/shared/optimized-compact';
 import { CHECKLIST_SESSION_ENV, CHECKLIST_SOCKET_ENV, checklistHookEnv, checklistHookEvent, checklistHookRequest } from '../src/main/checklist-bridge';
 import { CHECKLIST_HOOK_COMMAND, checklistHooks, hasLine, hookOutput, readTail, runHook, settledScan, turnActivity, preCompactBlock } from '../src/main/checklist-hook';
 import { McpBridge, textResult } from '../src/main/mcp-bridge';
@@ -266,6 +267,32 @@ describe('フックの本体', () => {
       { session: 'S1', tool: 'hook:prompt', args: { turn: 0, checklist: 0 } },
       { session: 'S1', tool: 'hook:compact', args: { turn: 0, checklist: 0 } },
     ]);
+  });
+
+  it('発言が最適化圧縮の再開の文なら、アプリに resume: true を渡す。アプリが空を返せば、何も足さない。ふつうの発言・囲みを途中に書いた発言には付けない', async () => {
+    answer = () => textResult('');
+    const resume = resumeText({ lists: [], tasks: [], auto: { percent: 85, midTurn: false } });
+    expect(await run({ hook_event_name: 'UserPromptSubmit', session_id: 'C2', prompt: resume })).toBe('');
+    // 前のバージョンの文（囲みに属性が無い）・前の空白も見分ける
+    await run({ hook_event_name: 'UserPromptSubmit', prompt: `\n<${RESUME_TAG}>\n再開\n</${RESUME_TAG}>` });
+    answer = () => textResult('今のチェックリスト');
+    await run({ hook_event_name: 'UserPromptSubmit', prompt: '税率を可変にして' });
+    await run({ hook_event_name: 'UserPromptSubmit', prompt: `前置き ${resume}` });
+    await run({ hook_event_name: 'UserPromptSubmit', prompt: `<${RESUME_TAG}-other>` });
+    // 仕上げの頼みは、再開の文ではない
+    await run({ hook_event_name: 'UserPromptSubmit', prompt: handoffText() });
+    // 発言でないフックには付けない
+    await run({ hook_event_name: 'SessionStart', prompt: resume });
+    expect(calls.map((c) => [c.tool, c.args.resume])).toEqual([
+      ['hook:prompt', true],
+      ['hook:prompt', true],
+      ['hook:prompt', undefined],
+      ['hook:prompt', undefined],
+      ['hook:prompt', undefined],
+      ['hook:prompt', undefined],
+      ['hook:compact', undefined],
+    ]);
+    expect(calls[0].args).toEqual({ turn: 0, checklist: 0, conversation: 'C2', resume: true });
   });
 
   it('ターンの終わりは、会話ログから数えたツールをアプリに渡し、返ってきた文で止める', async () => {
