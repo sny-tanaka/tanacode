@@ -431,7 +431,7 @@ describe('WebSocket の口', () => {
     const value = await ticket(port);
     clock.now += IDLE_MS + 1;
     // 見回りの時点で期限内の券は残す
-    core.handle({ type: 'session-add', session: session({ sessionId: 's9', lastActive: clock.now, tokenHash: createHash('sha256').update('nine').digest('hex') }) });
+    core.handle({ type: 'session-add', session: session({ sessionId: 's9', tokenHash: createHash('sha256').update('nine').digest('hex') }, clock.now) });
     await ticketFor(port, `${SESSION_COOKIE}=nine`);
     (core as unknown as { expire(): void }).expire();
     expect(posted).toContainEqual({ type: 'session-expired', sessionId: 's1' });
@@ -463,8 +463,8 @@ describe('WebSocket の口', () => {
   });
 
   it('セッションを消すと、そのセッションの券と接続だけを捨てる（ほかのセッションは残す）', async () => {
-    const { port, core } = await start();
-    core.handle({ type: 'session-add', session: session({ sessionId: 's2', tokenHash: createHash('sha256').update('other').digest('hex') }) });
+    const { port, core, clock } = await start();
+    core.handle({ type: 'session-add', session: session({ sessionId: 's2', tokenHash: createHash('sha256').update('other').digest('hex') }, clock.now) });
     const otherTicket = (await ticketFor(port, `${SESSION_COOKIE}=other`)).ticket;
     const mine = await connect(port);
     await ticket(port);
@@ -514,7 +514,7 @@ describe('WebSocket の口', () => {
 
   it('券を取ったあとにセッションの期限が切れたら、券の伝文でつながらない', async () => {
     const { port, core, clock } = await start();
-    core.handle({ type: 'session-add', session: session({ expiresAt: clock.now + 10 * 1000 }) });
+    core.handle({ type: 'session-add', session: session({ expiresAt: clock.now + 10 * 1000 }, clock.now) });
     const value = await ticket(port);
     const client = await open(port, { host: HOST, origin: ORIGIN, cookie });
     clock.now += 20 * 1000;
@@ -523,8 +523,8 @@ describe('WebSocket の口', () => {
   });
 
   it('長さの違うハッシュのセッションは、比べずに飛ばす', async () => {
-    const { port, core } = await start();
-    core.handle({ type: 'session-add', session: session({ sessionId: 's0', tokenHash: 'ab' }) });
+    const { port, core, clock } = await start();
+    core.handle({ type: 'session-add', session: session({ sessionId: 's0', tokenHash: 'ab' }, clock.now) });
     expect((await ticketFor(port)).status).toBe(200);
   });
 
@@ -628,7 +628,9 @@ describe('WebSocket の口', () => {
   });
 
   it('使わない時間は、人の操作の印（active: true）のある頼みでだけ数え直す。印は main にも渡す', async () => {
-    const { port, clock, posted } = await start();
+    const { port, core, clock, posted } = await start();
+    // セッションの期限（expiresAt）は、進める時間（合わせて 2×IDLE_MS）より十分先にする。最後の 4001 を、使わない時間だけで切ったことにするため
+    core.handle({ type: 'session-add', session: session({ expiresAt: clock.now + 10 * IDLE_MS }, clock.now) });
     const client = await connect(port);
     clock.now += IDLE_MS - 1000;
     client.ws.send(JSON.stringify({ id: 1, kind: 'send', profileId: 'default', channel: 'a', args: [], active: true }));
@@ -667,7 +669,7 @@ describe('WebSocket の口', () => {
 
   it('使わない時間は、main が渡した最後の操作の時刻から数える（待ち受けを始め直しても延ばさない）', async () => {
     const { port, core, clock } = await start();
-    core.handle({ type: 'session-add', session: session({ lastActive: clock.now - IDLE_MS - 1 }) });
+    core.handle({ type: 'session-add', session: session({ lastActive: clock.now - IDLE_MS - 1 }, clock.now) });
     expect((await send(port, 'POST', '/api/ticket', { host: HOST, origin: ORIGIN, cookie })).status).toBe(401);
   });
 
