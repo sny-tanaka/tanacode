@@ -17,7 +17,16 @@ let app: ScriptedApp;
 beforeEach(() => {
   app = new ScriptedApp();
 });
-afterEach(() => app.dispose());
+afterEach(({ task }) => {
+  // ときどき 5 秒の時間切れで落ちる（2026-12-07。手元で再現しなかった）。テストの時間切れでは、どの waitFor で止まったかが
+  // エラーに出ないので、落ちたら状態を出して、次に落ちたときに原因を読めるようにする
+  // 記録を出すのに失敗しても、後片付け（HOME を戻す）は必ずする
+  try {
+    if (task.result?.state === 'fail') console.error(`落ちたときの状態（${task.name}）:\n${app.diagnose()}`);
+  } finally {
+    app.dispose();
+  }
+});
 
 // いちばん新しい TUI（止めたら終わるようにする）
 const tui = (): ScriptedPty => {
@@ -187,9 +196,13 @@ describe('ターミナルモードの間', () => {
     const { id } = await chatting();
     await app.manager.setTerminalMode(id, true);
     const notified = app.attentions.length;
-    app.manager.permissionRequested(id, { tool_name: 'Bash', tool_input: { command: 'rm -rf build' } }, Date.now());
+    const at = Date.now();
+    app.manager.permissionRequested(id, { tool_name: 'Bash', tool_input: { command: 'rm -rf build' } }, at);
     expect(app.manager.summary(id)?.attention).toBe('permission');
     expect(app.manager.stateOf(id)).toBe('terminal');
+    expect(app.attentions.length).toBe(notified + 1);
+    // ファイルの変化は、1 回の書き込みで何度か知らされることがある。同じ書き込み（同じ時刻）では、もう一度通知しない
+    app.manager.permissionRequested(id, { tool_name: 'Bash', tool_input: { command: 'rm -rf build' } }, at);
     expect(app.attentions.length).toBe(notified + 1);
     app.append(id, line.toolResult('toolu_x', 'removed'));
     await app.waitFor('答えた', () => app.manager.summary(id)?.attention === null);

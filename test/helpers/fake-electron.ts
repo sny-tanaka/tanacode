@@ -297,8 +297,13 @@ export const HOST = {
   webviewShown: null as { left: number; top: number; right: number; bottom: number } | null,
   zoom: 1,
   scripts: [] as string[],
+  // スクリプトへの答えを、テストが決める（undefined を返せば、ふだんの答え＝webview の左上）。人のフォーカスを戻す（keepHumanFocus）の
+  // 覚える・見る・戻すスクリプトは、ふだんの答えでは覚えなかったことになり、戻すところを通らない
+  answer: null as ((code: string) => unknown) | null,
   async executeJavaScript(code: string): Promise<unknown> {
     this.scripts.push(code);
+    const answered = this.answer?.(code);
+    if (answered !== undefined) return answered;
     const at = this.webviewAt;
     return at && { ...at, visible: this.webviewShown ?? { left: -1e9, top: -1e9, right: 1e9, bottom: 1e9 } };
   },
