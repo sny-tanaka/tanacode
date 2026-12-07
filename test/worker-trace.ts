@@ -11,8 +11,12 @@ import { afterAll, afterEach, beforeEach, expect, inject } from 'vitest';
 const dir = inject('workerTraceDir');
 const mark = join(dir, `${process.pid}-${threadId}.json`);
 
+// 書いた時刻（見るためだけ）。テストが vi.useFakeTimers・vi.setSystemTime で Date を作り物にしていても、本当の時刻を書く
+// （performance は既定では作り物にされない）
+const wallClock = () => new Date(performance.timeOrigin + performance.now()).toISOString();
+
 function write(test: string | null, state: 'loading' | 'running' | 'done'): void {
-  const record = { pid: process.pid, threadId, file: expect.getState().testPath ?? null, test, state, at: new Date().toISOString() };
+  const record = { pid: process.pid, threadId, file: expect.getState().testPath ?? null, test, state, at: wallClock() };
   writeFileSync(mark, JSON.stringify(record));
 }
 

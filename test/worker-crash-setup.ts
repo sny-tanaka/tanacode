@@ -8,9 +8,10 @@ import type { TestProject } from 'vitest/node';
 // - 終わり: 残った印（＝途中で落ちた worker）ごとに、ファイル・テスト・その時点の様子を出す。macOS では、その pid のクラッシュレポート
 //   （~/Library/Logs/DiagnosticReports/node-*.ips）から、落ちたスレッドのネイティブのスタックも出し、レポートを印のフォルダに写す
 // 印が残るのは、afterAll も普通の終わりも通らなかった worker だけ。終わりの時点で pid が生きているかは見ない（落ちた pid が別のプロセスに
-// 使い回されていると、落ちたものを見逃すため）。どの実行の印かは、書いた時刻が始めより後かで見分ける
+// 使い回されていると、落ちたものを見逃すため）。印の時刻でも絞らない（テストが時計を作り物にして過去に固定したまま落ちると、
+// 前の実行の印に見えて捨ててしまうため）。前の実行の印は、始めに消しておく
 // TANACODE_TEST_CRASH_DIR を決めると、そのフォルダに書いて消さない（CI。コアダンプも同じフォルダに出し、gdb でスタックを出して残す。ci.yml）。
-// 前の実行の印は、始めに消す。決めていなければ使い捨てのフォルダにし、落ちた worker があったときだけ残す
+// 決めていなければ使い捨てのフォルダにし、落ちた worker があったときだけ残す
 
 declare module 'vitest' {
   export interface ProvidedContext {
@@ -36,7 +37,7 @@ export default function setup(project: TestProject): () => Promise<void> {
   project.provide('workerTraceDir', dir);
   const startedAt = Date.now();
   return async () => {
-    const marks = readMarks(dir).filter((mark) => Date.parse(mark.at) >= startedAt);
+    const marks = readMarks(dir);
     if (marks.length === 0) {
       if (!fixed) rmSync(dir, { recursive: true, force: true });
       return;

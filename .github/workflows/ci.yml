@@ -73,7 +73,18 @@ jobs:
           shopt -s nullglob
           cores=("$TANACODE_TEST_CRASH_DIR"/core.*)
           [ ${#cores[@]} -gt 0 ] || exit 0
-          command -v gdb > /dev/null || { sudo apt-get update -q && sudo apt-get install -y -q gdb; }
+          # gdb を入れられなければ、そのことと apt-get の出力の終わりを、コアごとの stack-<pid>.txt に書いて抜ける（コアは trap で消える）
+          if ! command -v gdb > /dev/null; then
+            log="$RUNNER_TEMP/apt-gdb.log"
+            if ! { sudo apt-get update -q && sudo apt-get install -y -q gdb; } > "$log" 2>&1; then
+              echo "::warning::gdb を入れられなかったので、落ちた worker のネイティブのスタックを読めませんでした"
+              for core in "${cores[@]}"; do
+                { echo "gdb を入れられなかったので、スタックを読めませんでした（apt-get の出力の終わり）:"; tail -n 20 "$log"; } > "$TANACODE_TEST_CRASH_DIR/stack-${core##*.}.txt"
+              done
+              tail -n 20 "$log"
+              exit 0
+            fi
+          fi
           for core in "${cores[@]}"; do
             out="$TANACODE_TEST_CRASH_DIR/stack-${core##*.}.txt"
             gdb -batch -ex 'thread apply all bt 40' "$(command -v node)" "$core" > "$out" 2>&1 || true
