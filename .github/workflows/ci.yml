@@ -252,6 +252,15 @@ jobs:
           test -d "$app/Contents/Resources/app.asar.unpacked/node_modules/node-pty"
           test -x "$app/Contents/Frameworks/tanacode Helper.app/Contents/MacOS/tanacode Helper"
           codesign --verify --deep --strict "$app"
+          # 配布物と同じく Hardened Runtime と entitlements（JIT・ライブラリの検証を切る）で署名し、そのまま下の E2E で動きを確かめる
+          for target in "$app" "$app/Contents/Frameworks/tanacode Helper.app" "$app/Contents/Resources/tanacode-translate"; do
+            codesign -d --verbose=2 "$target" 2>&1 | grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]*\(.*runtime' \
+              || { echo "::error::$target に Hardened Runtime が付いていません"; exit 1; }
+          done
+          for key in com.apple.security.cs.allow-jit com.apple.security.cs.disable-library-validation; do
+            codesign -d --entitlements - --xml "$app" 2>/dev/null | grep -q "<key>$key</key>" \
+              || { echo "::error::$app の entitlements に $key がありません"; exit 1; }
+          done
       # 配る形のまま動くかを確かめるため、できた .app で流す。.app のスクリプト（…/app.asar/out/…）のカバレッジは、
       # .app に詰めたのと同じ out/ とソースマップで src の行に戻す（scripts/e2e-coverage.mjs）
       - name: できた .app を、画面の操作から通しで確かめる（E2E。カバレッジも測る）

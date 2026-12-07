@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Hardened Runtime（公証に必須）で、tanacode が使うものだけを許す。アプリ本体・Helper・同梱の実行ファイルに同じものを付ける。
+  - allow-jit: V8（Electron の本体と、ELECTRON_RUN_AS_NODE で動かす MCP サーバー・フック・pty のホスト）が JIT を使うため
+  - disable-library-validation: node-pty のネイティブモジュール（.node）を読み込むため。ad-hoc や自己署名の証明書で署名した
+    手元・CI のビルドには Team ID が無く、ライブラリの検証で読み込みを止められる。配布物と同じ entitlements で E2E を流すため、
+    Developer ID のビルドにも付ける（DYLD_* の環境変数での差し込みは、Hardened Runtime がそのまま止める）
+  カメラ・マイク・位置情報などは付けない（アプリの画面にもプレビューにも許していない。src/main/index.ts の restrictPermissions）
+-->
+<plist version="1.0">
+  <dict>
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+    <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+  </dict>
+</plist>

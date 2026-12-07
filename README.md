@@ -118,7 +118,7 @@ tanacode が Claude Code に足す、5 つの MCP。別に入れるものは無�
 brew install --cask sny-tanaka/tanacode/tanacode
 ```
 
-[Homebrew](https://brew.sh/) で入れると、新しいバージョンをアプリが自分で入れられます（下の「更新」）。[Releases](https://github.com/sny-tanaka/tanacode/releases) の zip を、その Mac（Apple Silicon・Intel）に合わせて入れます。Apple の署名が無くても、macOS の警告は出ません。tap（[sny-tanaka/homebrew-tanacode](https://github.com/sny-tanaka/homebrew-tanacode)）の cask が、インストールと更新のたびに tanacode.app だけからダウンロードの印（quarantine 属性）を外すため。下の zip の手順の `xattr` と同じことを、Homebrew が代わりに行います。
+[Homebrew](https://brew.sh/) で入れると、新しいバージョンをアプリが自分で入れられます（下の「更新」）。[Releases](https://github.com/sny-tanaka/tanacode/releases) の zip を、その Mac（Apple Silicon・Intel）に合わせて入れます。Apple の Developer ID で署名・公証してあるので、macOS の警告は出ません。tap は [sny-tanaka/homebrew-tanacode](https://github.com/sny-tanaka/homebrew-tanacode)。
 
 ### ビルド済みのアプリ（Releases）
 
@@ -129,40 +129,18 @@ brew install --cask sny-tanaka/tanacode/tanacode
 | Apple Silicon（M1 以降） | `tanacode-<バージョン>-mac-arm64.pkg`（または `.zip`） |
 | Intel | `tanacode-<バージョン>-mac-x64.pkg`（または `.zip`） |
 
+- **pkg**: 開いて、インストーラーの手順に沿って進めます（途中で Mac のパスワードを入力）。「アプリケーション」フォルダに入ります
+- **zip**: 開いて、`tanacode.app` を「アプリケーション」フォルダへ移します。初回の起動で「インターネットからダウンロードされたアプリ」の確認が出たら「開く」を押します
+
 > **署名について**
 >
-> 個人で作っているため、Apple の署名・公証は未取得（自己署名の証明書で署名）。初回だけ macOS の警告が出るので、次の手順で許可します。
+> アプリと pkg は、Apple の Developer ID で署名し、Apple の公証（notarization）を通しています。ダウンロードしたものも、macOS の警告なしに開けます。
 >
-> 署名はバージョンが変わっても同じ証明書です。更新しても同じアプリとして扱われるので、一度許したフォルダへのアクセスや通知などの許可は残ります。
-
-<details>
-<summary>インストーラー（pkg）で入れる場合</summary>
-
-1. pkg を開きます。Apple の署名・公証がないので、初回は「開けません」「Apple は検証できませんでした」などと出るため、「完了」で閉じます
-2. システム設定 →「プライバシーとセキュリティ」の下の方にある、tanacode の「このまま開く」を押します
-3. インストーラーの手順に沿って進めます（途中で Mac のパスワードを入力）。「アプリケーション」フォルダに入ります
-
-インストーラーで入れたアプリはダウンロードの印が付かないので、そのまま起動できます。
-
-</details>
-
-<details>
-<summary>zip で入れる場合</summary>
-
-1. zip を開き、`tanacode.app` を「アプリケーション」フォルダへ移します
-2. Apple の署名・公証がないので、そのままでは「壊れているため開けません」などと出て起動できません。一度だけ、ターミナルで次のコマンドを実行してダウンロードの印を外します
-
-   ```bash
-   xattr -dr com.apple.quarantine /Applications/tanacode.app
-   ```
-
-   このコマンドは、tanacode.app だけから、macOS がダウンロードしたアプリに付ける実行前の確認の印（quarantine 属性）を外すもの。Releases 以外から手に入れたファイルには使わないでください。
-
-</details>
+> 署名の要件は開発者の Team ID で決まるので、更新しても同じアプリとして扱われ、一度許したフォルダへのアクセスや通知などの許可は残ります。ただし、自己署名の証明書で署名していた古いバージョンから、Developer ID のバージョンに上げたときだけ、許可を 1 回聞き直されます。
 
 ### ソースからビルド
 
-手元でビルドしたアプリにはダウンロードの印が付かないので、Apple の署名が無くても macOS の警告は出ません。
+手元でビルドしたアプリにはダウンロードの印（quarantine 属性）が付かないので、Apple の署名・公証が無くても macOS の警告は出ません。
 
 必要なもの: Node.js 24・git・Xcode Command Line Tools（チャットの翻訳に使う `swiftc`。無くてもビルドでき、翻訳のボタンが出ないだけ）
 
