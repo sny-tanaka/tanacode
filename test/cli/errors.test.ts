@@ -46,6 +46,36 @@ import { MockApi } from './mock-api';
 
 const version = claudeVersion();
 
+// 落ちたときに添える 1 行の長さ（会話ログ・stream-json の行は、システムプロンプトなどで数十 KB になる）
+const CLIP = 300;
+const clip = (line: string) => (line.length > CLIP ? `${line.slice(0, CLIP)}…（${line.length} 字）` : line);
+
+// 行の種類と uuid（result の行は、ターンの終わり方も）。JSON でなければ null
+type Head = { type?: string; subtype?: string; uuid?: string; terminal_reason?: string; is_error?: boolean };
+function headOf(line: string): Head | null {
+  try {
+    return JSON.parse(line) as Head;
+  } catch {
+    return null;
+  }
+}
+const typeOf = (line: string) => headOf(line)?.type;
+
+// 落ちたときに添える stream-json の 1 行。種類（と result の終わり方）を先に出す。result はフィールドの順で type が先頭に来ないので、
+// 切った行だけでは種類も終わり方も読めない
+function streamLine(line: string): string {
+  const e = headOf(line);
+  if (!e) return `（JSON でない行） ${clip(line)}`;
+  const ending = e.type === 'result' ? ` terminal_reason=${e.terminal_reason ?? '-'} is_error=${String(e.is_error)}` : '';
+  return `${e.type ?? '?'}${e.subtype ? `/${e.subtype}` : ''}${ending} ${clip(line)}`;
+}
+
+// 落ちたときに添える会話ログの 1 行。種類と uuid を先に出して、読んだ行と突き合わせやすくする
+function transcriptLine(line: string): string {
+  const e = headOf(line);
+  return e ? `${e.type ?? '?'} ${e.uuid ?? '-'} ${clip(line)}` : `（JSON でない行） ${clip(line)}`;
+}
+
 // 落ちたときに添える会話ログの中身。まだ無ければ空
 function readOrEmpty(file: string): string {
   try {
@@ -79,9 +109,21 @@ describe(`Claude Code ${version} の失敗と中断`, () => {
     await run.waitUntil('ターンの終わり', has((e) => e.type === 'turn-end'));
     await idle();
     await run.waitUntil('会話ログの中断の行', () => hasInterruption(entries())).catch((error: Error) => {
-      const read = entries().map((e) => e.type).join(', ');
-      const file = readOrEmpty(run.transcript()).split('\n').slice(-10).join('\n');
-      throw new Error(`${error.message}\n読んだ行: ${read}\n会話ログの終わり:\n${file}\nstream-json の終わり:\n${run.streamLines().slice(-5).join('\n')}`);
+      // 読んだ行と、ファイルにある行を uuid で突き合わせられるように並べる。1 行はシステムプロンプトなどで長いので切る
+      const read = entries().map((e) => `${e.type} ${e.uuid ?? '-'}`);
+      const lines = readOrEmpty(run.transcript()).split('\n').filter((line) => line.trim() !== '');
+      const stream = run.streamLines().filter((line) => line.trim() !== '');
+      // result の行は、終わりの数行から外れても出す（中断のターンの終わり方が分かる）
+      const result = [...stream].reverse().find((line) => typeOf(line) === 'result');
+      throw new Error(
+        [
+          error.message,
+          `読んだ行（種類 uuid）:\n${read.join('\n')}`,
+          `会話ログの終わり（${lines.length} 行のうち 10 行）:\n${lines.slice(-10).map(transcriptLine).join('\n')}`,
+          `stream-json の result:\n${result ? streamLine(result) : 'なし'}`,
+          `stream-json の終わり:\n${stream.slice(-5).map(streamLine).join('\n')}`,
+        ].join('\n'),
+      );
     });
   }
 
