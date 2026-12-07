@@ -3796,6 +3796,8 @@ details[open] > summary > .disclosure {
   border-left: 2px solid var(--border-strong);
   line-height: 1.7;
   white-space: pre-wrap;
+  /* 長い URL などの切れ目の無い列も折り返す（折り返さないと、一覧ごと横にスクロールする） */
+  overflow-wrap: anywhere;
 }
 
 /* 思考・応答の翻訳（日本語でない文のときだけ、ボタンを出しておく）。
@@ -3925,6 +3927,9 @@ details[open] > summary > .disclosure {
 /* バックグラウンドのタスク（ワークフローなど）の完了通知 */
 .chat-notice {
   align-self: center;
+  /* 一覧の幅を超えない。中央揃えなので、超えると左右の両端が切れ、一覧ごと横にスクロールする（返信に入った長い URL など） */
+  max-width: 100%;
+  overflow-wrap: anywhere;
   padding: 3px 10px;
   border-radius: 10px;
   background: var(--bg-hover);
@@ -3960,6 +3965,8 @@ details[open] > summary > .disclosure {
 .chat-info {
   color: var(--text-secondary);
   font-size: 11px;
+  /* 長い URL などの切れ目の無い列も折り返す */
+  overflow-wrap: anywhere;
 }
 /* Claude Code の警告・モデルの切り替え */
 .chat-info.warning {

@@ -254,6 +254,28 @@ export const 書いている途中: Story = {
 
 export const 書いている途中の文が伸びる: Story = { render: () => <WritingPane /> };
 
+// 切れ目の無い長い URL を含む知らせ（チェックリストの返信・開ける知らせ・お知らせ）と思考を、いちばん狭い列（スマホの画面に近い幅）で。
+// どれも列の幅で折り返し、一覧は横にスクロールしない（直す前は、中央揃えの知らせの帯が左右の両端で切れ、一覧ごと横にずれた）
+const LONG_URL = 'https://example.com/apps/1234567890/distribution/ios/version/inflight/abcdefghijklmnop/builds';
+export const 長いURLの知らせ: Story = {
+  args: {
+    width: 320,
+    items: [
+      ...conversation(2),
+      {
+        kind: 'notice',
+        id: 'ln1',
+        text: `「人のやること」#83「アプリを作る」に人が返信しました: 「${LONG_URL} 作りました」。 card_get で確かめて対応し、返事は card_reply で書いてください。`,
+        cards: [{ listId: 'l1', cardId: 'c1' }],
+      },
+      { kind: 'notice', id: 'ln2', text: `子セッション「アプリを作る」からの知らせ ${LONG_URL}`, detail: LONG_URL },
+      { kind: 'info', id: 'li1', text: `お知らせ ${LONG_URL}` },
+    ],
+    running: true,
+    partial: [{ id: 'm:0', kind: 'thinking', text: `返信の URL（${LONG_URL}）を開いて確かめる。` }],
+  },
+};
+
 // 長い会話の最後に、許可の確認のカード。少し上へスクロールして選択肢が下端に来ても、「最新のメッセージへ」のボタンは選択肢に重ならない
 // （カードが見えている間は出さない）。カードが見えなくなるまで上へスクロールすると出る
 export const 許可の確認を待っている長い会話: Story = {
