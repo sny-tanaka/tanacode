@@ -111,6 +111,35 @@ describe('scripts/compat-table.mjs', () => {
     expect(parseCompatTable(JSON.parse(table()))).not.toBeNull();
   });
 
+  it('未知のイベントにならない鍵（ツールの名前ごとの結果の形・result の subtype・stream_event のイベント・制御の返事）が増えただけなら、いまのアプリの行も上げる', () => {
+    setup('2.2.3', [{ app: '>=2.2.0', claudeCode: '2.1.305' }]);
+    inventory('2.1.305', ['user'], ['result/success']);
+    inventory('2.1.306', ['user', 'toolUseResult/ToolSearch', 'toolUseResult/Monitor'], ['result/success', 'result/error_max_turns', 'stream_event/new_delta', 'control_response/success']);
+    update('2.1.306');
+    expect(rows()).toEqual([{ app: '>=2.2.0', claudeCode: '2.1.306' }]);
+  });
+
+  // 絞りすぎていないか: 未知のイベントになりうる鍵は、どれも 1 つ増えただけで据え置く
+  it.each([
+    ['会話ログの行の type', ['user', 'api-request-route'], []],
+    ['会話ログの system の subtype', ['user', 'system/new_subtype'], []],
+    ['会話ログの attachment の type', ['user', 'attachment/new_attachment'], []],
+    ['応答の content のブロック', ['user', 'assistant.content/new_block'], []],
+    ['発言の content のブロック', ['user', 'user.content/new_block'], []],
+    ['stream-json の行の type', ['user'], ['new_message']],
+    ['stream-json の system の subtype', ['user'], ['system/new_event']],
+    ['stream-json の制御の要求の subtype', ['user'], ['control_request/new_request']],
+  ])('公開済みのアプリが知らない種類が増えたら据え置く: %s', (_, transcript, stream) => {
+    setup('2.2.3', [{ app: '>=2.2.0', claudeCode: '2.1.305' }]);
+    inventory('2.1.305', ['user']);
+    inventory('2.1.306', transcript, stream);
+    update('2.1.306');
+    expect(rows()).toEqual([
+      { app: '>=2.2.0 <2.2.4', claudeCode: '2.1.305' },
+      { app: '>=2.2.4', claudeCode: '2.1.306' },
+    ]);
+  });
+
   it('stream-json の種類が増えたときも、公開済みのアプリが知らなければ据え置く', () => {
     setup('2.2.3', [{ app: '>=2.2.0', claudeCode: '2.1.305' }]);
     inventory('2.1.305', ['user'], ['system/init']);

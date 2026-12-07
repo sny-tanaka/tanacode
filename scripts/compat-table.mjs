@@ -87,18 +87,40 @@ function readableInventory(prev, next) {
   }
 }
 
-// version の目録の種類（会話ログ・stream-json）のうち、公開済みのアプリが知らないかもしれないもの。knownKinds に無いもの
+// version の目録の種類（会話ログ・stream-json）のうち、公開済みのアプリが知らないかもしれないもの。比べるのは、アプリで未知のイベントに
+// なりうる鍵だけ（UNKNOWN_EVENT_KINDS）で、knownKinds に無いもの。据え置くときは、わけを標準エラーに書く
 function newKinds(verified, version) {
   const known = knownKinds(verified);
   const next = readInventory(version);
-  return next ? PARTS.flatMap((part) => Object.keys(next[part] ?? {}).filter((kind) => !known[part].has(kind)).map((kind) => `${part}:${kind}`)) : [];
+  const kinds = next ? PARTS.flatMap((part) => Object.keys(next[part] ?? {}).filter((kind) => canBeUnknownEvent(part, kind) && !known[part].has(kind)).map((kind) => `${part}:${kind}`)) : [];
+  if (kinds.length > 0) console.error(`公開済みのアプリが知らないかもしれない種類が増えたので、いまのアプリの行は ${verified} に据え置きます: ${kinds.join('・')}`);
+  return kinds;
 }
 
-// 公開済みのアプリが知っている種類: その行の動作確認済のバージョン（verified）以下の、どのバージョンの目録にも出た種類。
+// 目録の鍵（test/transcript-inventory.ts）のうち、アプリが知らなければ、チャットに未知のイベントとして出る種類。目録の部分ごとに、
+// 区切り（/）の無い鍵（行の type そのもの）と、次の頭で始まる鍵
+// - 会話ログ: 行の type（@shared/transcript-line の classifyLine）・system の subtype と attachment の type（@shared/chat の
+//   toChatEvents）・応答と発言の content のブロックの type（@shared/chat の unknownBlock）
+// - stream-json: 行の type と system の subtype（main の stream/client.ts の messageOf）・制御の要求の subtype（同じく raise）
+// 比べないもの: ツールの名前ごとの結果の形（toolUseResult/<ツール名>）・result の subtype・stream_event のイベントの type・制御の返事の
+// subtype。どれも、アプリは知らなくても未知のイベントにしない（未知のイベントを作るのは、上の読み取りだけ）
+const UNKNOWN_EVENT_KINDS = {
+  transcript: ['system', 'attachment', 'assistant.content', 'user.content'],
+  stream: ['system', 'control_request'],
+};
+
+function canBeUnknownEvent(part, kind) {
+  const slash = kind.indexOf('/');
+  return slash < 0 || UNKNOWN_EVENT_KINDS[part].includes(kind.slice(0, slash));
+}
+
+// 公開済みのアプリが知っている種類: その行の動作確認済のバージョン（verified）以下のバージョンの目録の、どれか 1 つにでも出た種類（和集合）。
 // 目録は、全部の台本が通ったとき（アプリが知らない種類が 1 つも無いとき。ClaudeRun.stop）にだけ書くので、そこに出た種類は、
 // その目録を取ったときのアプリが知っている。公開済みのアプリの行は、そのアプリかそれより前のソースで確かめたバージョンにしか上がらない
 // （ここで据え置くので）ため、その行のバージョン以下の目録に出た種類は、公開済みのアプリも知っている。
-// 台本でわざと出す知らない種類（ClaudeRun の unknown）も目録に入るが、どのバージョンの目録にもあるので、増えた種類にはならない
+// 台本でわざと出す知らない種類（ClaudeRun の unknown）も目録に入るが、前のバージョンの目録にもあるので、増えた種類にはならない。
+// 限界: アプリが前から知っている種類でも、台本で初めて出たとき（ときどき出る種類が初めて出たときなど）は、知らない種類とみなして
+// 据え置く（公開済みのアプリのソースは読まない。据え置いても、ステータスバーの印が前のバージョンのままになるだけ）
 function knownKinds(verified) {
   const known = Object.fromEntries(PARTS.map((part) => [part, new Set()]));
   const versions = existsSync(FIXTURES_DIR) ? readdirSync(FIXTURES_DIR).filter((v) => /^\d+\.\d+\.\d+$/.test(v) && compareVersions(v, verified) <= 0) : [];
