@@ -378,6 +378,9 @@ describe('QuestionCard', () => {
       moved.dy = 4;
       const border = { playState: 'running', effect: { getKeyframes: () => [{ backgroundPosition: '0 0' }] } };
       const rise = { playState: 'running', effect: { getKeyframes: () => [{ transform: 'translateY(4px)' }, { transform: 'none' }] } };
+      // 位置を動かすが、もう動いていない（終わって残っている・止めてある）動き
+      const finished = { ...rise, playState: 'finished' };
+      const paused = { ...rise, playState: 'paused' };
       let animations: unknown[] = [border, rise];
       Object.defineProperty(Element.prototype, 'getAnimations', {
         configurable: true,
@@ -403,9 +406,9 @@ describe('QuestionCard', () => {
         next();
         expect(popup()!.style.top).toBe('212px');
         expect(frames).toHaveLength(1);
-        // 上がりきった: 置き直して、そこで止める（枠の終わらない動きは残っていても追いかけない）
+        // 上がりきった: 置き直して、そこで止める（枠の終わらない動き・位置を動かすが動いていない動きは、残っていても追いかけない）
         moved.dy = 0;
-        animations = [border];
+        animations = [border, finished, paused];
         next();
         expect(popup()!.style.top).toBe('210px');
         expect(frames).toHaveLength(0);
