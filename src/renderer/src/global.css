@@ -1501,6 +1501,8 @@ body.resizing-rows {
 /* 画面の下に出す知らせ（worktree の準備・コードへのコメント・Claude Code の終了） */
 .claude-screen-notes {
   flex: none;
+  /* 知らせの長い列を折り返す（.chat-list と同じ） */
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1893,6 +1895,10 @@ body.resizing-rows {
 .chat-list {
   flex: 1;
   overflow-y: auto;
+  /* 一覧の中のどの行でも、長い URL などの切れ目の無い列を折り返す（受け継がせる）。折り返さないと行が一覧の幅を超え、
+     一覧ごと横にスクロールする（スマホの画面で、知らせの帯に入った長い URL で起きた）。white-space: pre・nowrap の所
+     （コードのブロック・ターミナルの出力・…で縮める名前）は、もともと折り返さないので変わらない */
+  overflow-wrap: anywhere;
   padding: 16px;
   display: flex;
   flex-direction: column;
@@ -3925,6 +3931,8 @@ details[open] > summary > .disclosure {
 /* バックグラウンドのタスク（ワークフローなど）の完了通知 */
 .chat-notice {
   align-self: center;
+  /* 一覧の幅を超えない。中央揃えなので、超えると左右の両端が切れる（長い列の折り返しは .chat-list から受け継ぐ） */
+  max-width: 100%;
   padding: 3px 10px;
   border-radius: 10px;
   background: var(--bg-hover);

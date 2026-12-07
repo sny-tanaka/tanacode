@@ -11,6 +11,7 @@ import type { ReviewComment } from '../review/comments';
 import { ClaudePane } from './ClaudePane';
 import { EMPTY_CHAT, fixedPartial, NO_PARTIAL, type ChatItem } from './chatState';
 import { insertIntoChat } from './insertInput';
+import { LONG_URL_ITEMS, LONG_URL_PARTIAL } from './longUrlRows';
 
 // チャットのペイン全体。長い会話を上へスクロールすると、下端に「最新のメッセージへ」のボタンが出る
 
@@ -253,6 +254,12 @@ export const 書いている途中: Story = {
 };
 
 export const 書いている途中の文が伸びる: Story = { render: () => <WritingPane /> };
+
+// 切れ目の無い長い URL を含む行（チェックリストの返信の知らせ・開ける知らせ・お知らせ・エラー・質問の答え・思考。longUrlRows.ts）を、
+// いちばん狭い列で。どれも列の幅で折り返し、一覧は横にスクロールしない（直す前は、中央揃えの知らせの帯が左右の両端で切れ、一覧ごと横にずれた）
+export const 長いURLの知らせ: Story = {
+  args: { width: 320, items: [...conversation(2), ...LONG_URL_ITEMS], running: true, partial: LONG_URL_PARTIAL },
+};
 
 // 長い会話の最後に、許可の確認のカード。少し上へスクロールして選択肢が下端に来ても、「最新のメッセージへ」のボタンは選択肢に重ならない
 // （カードが見えている間は出さない）。カードが見えなくなるまで上へスクロールすると出る
