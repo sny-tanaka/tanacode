@@ -381,33 +381,45 @@ function PreviewPopup({
     const body = element.querySelector('.menu-preview-body');
     const height = element.offsetHeight;
     const natural = { width: element.offsetWidth, height, fullHeight: height + (body ? body.scrollHeight - body.clientHeight : 0) };
+    const card = anchor.current;
+    // 一覧に出たばかりのカードは、0.22 秒かけて下から上がってくる（global.css の .chat-list > * の transition）。
+    // この動きでは、スクロールも大きさの変化も起きないので、知らせを待つだけでは、その間にホバーして置いたポップアップが
+    // 選択肢から数 px ずれたまま、動きが終わるまで残る。カード自身が動いている間は、描くたびに置き直して追いかける
+    // （カードの子の動きは、ホバーの色などなので、見ない。getAnimations は jsdom に無い）
+    let frame = 0;
     const update = () => {
       const box = anchor.current?.getBoundingClientRect();
       // カードが隠れた（ターミナルモードにした）間は出さない
       if (!box || (box.width === 0 && box.height === 0)) return setPlace(null);
       const option = options.current.get(label)?.getBoundingClientRect() ?? box;
       setPlace(placePreview(box, option, natural, { width: innerWidth, height: innerHeight }));
+      if (!frame && card?.getAnimations?.().some((animation) => animation.playState === 'running')) {
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          update();
+        });
+      }
     };
     update();
     // ポップアップの中のスクロールでは置き直さない
     const scrolled = (e: Event) => {
       if (!(e.target instanceof Node && element.contains(e.target))) update();
     };
-    // 一覧に出たばかりのカードは、0.22 秒かけて下から上がってくる（global.css の .chat-list > * の transition）。
-    // この動きでは、スクロールも大きさの変化も起きないので、その間にホバーして置いたポップアップは、選択肢から数 px ずれたまま残る。
-    // 動きが終わったときにも置き直す（カードの子の transition の終わりは、ホバーの色などなので、見ない）
-    const card = anchor.current;
-    const settled = (e: TransitionEvent) => {
+    // ポップアップを出したあとにカードが動き始めたとき・動き終わったときにも置き直す
+    const moved = (e: TransitionEvent) => {
       if (e.target === card) update();
     };
     const resize = new ResizeObserver(update);
     if (card) resize.observe(card);
-    card?.addEventListener('transitionend', settled);
+    card?.addEventListener('transitionrun', moved);
+    card?.addEventListener('transitionend', moved);
     window.addEventListener('resize', update);
     window.addEventListener('scroll', scrolled, true);
     return () => {
+      cancelAnimationFrame(frame);
       resize.disconnect();
-      card?.removeEventListener('transitionend', settled);
+      card?.removeEventListener('transitionrun', moved);
+      card?.removeEventListener('transitionend', moved);
       window.removeEventListener('resize', update);
       window.removeEventListener('scroll', scrolled, true);
     };
