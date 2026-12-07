@@ -351,6 +351,20 @@ export function QuestionCard({ sessionId, question }: Props) {
   );
 }
 
+// 要素の位置を動かす動き（transform・translate の transition や animation）が、いま動いているか。
+// 要素自身の動きだけを見る（子の動きは、ホバーの色などなので見ない）。.menu-card の枠のグラデーション（grad-flow-border）は
+// 終わらないが、background-position の動きで位置を動かさないので見ない。getAnimations は jsdom に無い
+const POSITION_PROPERTIES = ['transform', 'translate'];
+function movingBox(element: Element): boolean {
+  return (
+    element.getAnimations?.().some((animation) => {
+      const effect = animation.effect;
+      if (animation.playState !== 'running' || !effect || !('getKeyframes' in effect)) return false;
+      return (effect as KeyframeEffect).getKeyframes().some((frame) => POSITION_PROPERTIES.some((property) => property in frame));
+    }) ?? false
+  );
+}
+
 // 選択肢のプレビューのポップアップ。チャットの一覧のスクロールの枠で切れないよう、画面（body）に出す（Tooltip と同じ）。
 // カードの右に、選択肢の高さにそろえて出す。右に場所が足りなければ、カードの上（入りきらず下のほうが広ければ下）に出す（placePreview）。
 // 入りきらない分は中でスクロールする。
@@ -382,10 +396,10 @@ function PreviewPopup({
     const height = element.offsetHeight;
     const natural = { width: element.offsetWidth, height, fullHeight: height + (body ? body.scrollHeight - body.clientHeight : 0) };
     const card = anchor.current;
-    // 一覧に出たばかりのカードは、0.22 秒かけて下から上がってくる（global.css の .chat-list > * の transition）。
+    // 一覧に出たばかりのカードは、0.22 秒かけて下から上がってくる（global.css の .chat-list > * の transform の transition）。
     // この動きでは、スクロールも大きさの変化も起きないので、知らせを待つだけでは、その間にホバーして置いたポップアップが
-    // 選択肢から数 px ずれたまま、動きが終わるまで残る。カード自身が動いている間は、描くたびに置き直して追いかける
-    // （カードの子の動きは、ホバーの色などなので、見ない。getAnimations は jsdom に無い）
+    // 選択肢から数 px ずれたまま、動きが終わるまで残る。カードの位置を動かす動きがある間だけ、描くたびに置き直して追いかけ、
+    // 動きが終わった次の回で止める（movingBox。カードの枠の終わらないグラデーションの動きは、位置を動かさないので見ない）
     let frame = 0;
     const update = () => {
       const box = anchor.current?.getBoundingClientRect();
@@ -393,7 +407,7 @@ function PreviewPopup({
       if (!box || (box.width === 0 && box.height === 0)) return setPlace(null);
       const option = options.current.get(label)?.getBoundingClientRect() ?? box;
       setPlace(placePreview(box, option, natural, { width: innerWidth, height: innerHeight }));
-      if (!frame && card?.getAnimations?.().some((animation) => animation.playState === 'running')) {
+      if (!frame && card && movingBox(card)) {
         frame = requestAnimationFrame(() => {
           frame = 0;
           update();
