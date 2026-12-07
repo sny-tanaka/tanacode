@@ -119,7 +119,7 @@ There's more, such as restarting just Claude Code while keeping the conversation
 brew install --cask sny-tanaka/tanacode/tanacode
 ```
 
-If you install with [Homebrew](https://brew.sh/), the app can install new versions by itself (see "Updating" below). It installs the zip from [Releases](https://github.com/sny-tanaka/tanacode/releases) that matches your Mac (Apple Silicon or Intel). macOS shows no warning even though the app isn't signed by Apple, because the cask in the tap ([sny-tanaka/homebrew-tanacode](https://github.com/sny-tanaka/homebrew-tanacode)) removes the download mark (the quarantine attribute) from tanacode.app only, every time it installs or updates. Homebrew does the same thing as the `xattr` step in the zip instructions below for you.
+If you install with [Homebrew](https://brew.sh/), the app can install new versions by itself (see "Updating" below). It installs the zip from [Releases](https://github.com/sny-tanaka/tanacode/releases) that matches your Mac (Apple Silicon or Intel). The app is signed with an Apple Developer ID and notarized, so macOS shows no warning. The tap is [sny-tanaka/homebrew-tanacode](https://github.com/sny-tanaka/homebrew-tanacode).
 
 ### Prebuilt app (Releases)
 
@@ -130,40 +130,18 @@ Download the one that matches your Mac from [Releases](https://github.com/sny-ta
 | Apple Silicon (M1 or later) | `tanacode-<version>-mac-arm64.pkg` (or `.zip`) |
 | Intel | `tanacode-<version>-mac-x64.pkg` (or `.zip`) |
 
+- **pkg**: Open it and follow the installer (you'll enter your Mac's password along the way). The app goes into the Applications folder
+- **zip**: Open it and move `tanacode.app` to the Applications folder. If macOS asks for confirmation because the app was downloaded from the internet the first time you launch it, click "Open"
+
 > **About signing**
 >
-> Because this is an individual project, the app isn't signed or notarized by Apple (it's signed with a self-signed certificate). macOS shows a warning the first time only; allow it with the steps below.
+> The app and the pkg are signed with an Apple Developer ID and notarized by Apple, so you can open what you download without any macOS warning.
 >
-> Every version is signed with the same certificate, so updates are treated as the same app. Permissions you've already granted, such as folder access and notifications, are kept.
-
-<details>
-<summary>Installing with the installer (pkg)</summary>
-
-1. Open the pkg. It isn't signed or notarized by Apple, so the first time you'll see a message such as "cannot be opened" or "Apple could not verify". Close it with "Done"
-2. In System Settings → Privacy & Security, scroll down and click "Open Anyway" for tanacode
-3. Follow the installer (you'll enter your Mac's password along the way). The app goes into the Applications folder
-
-Apps installed with the installer don't get the download mark, so you can launch it right away.
-
-</details>
-
-<details>
-<summary>Installing from the zip</summary>
-
-1. Open the zip and move `tanacode.app` to the Applications folder
-2. It isn't signed or notarized by Apple, so as it is, macOS says it "is damaged and can't be opened" and won't launch it. Run the following command in a terminal once to remove the download mark
-
-   ```bash
-   xattr -dr com.apple.quarantine /Applications/tanacode.app
-   ```
-
-   This command removes, from tanacode.app only, the mark (the quarantine attribute) that macOS puts on downloaded apps so they're checked before they run. Don't use it on files you got from anywhere other than Releases.
-
-</details>
+> The signing requirement is tied to the developer's Team ID, so updates are treated as the same app, and permissions you've already granted, such as folder access and notifications, are kept. The one exception: when you update from an older version signed with the self-signed certificate to a Developer ID version, macOS asks for those permissions once more.
 
 ### Build from source
 
-Apps you build yourself don't get the download mark, so macOS shows no warning even without Apple's signature.
+Apps you build yourself don't get the download mark (the quarantine attribute), so macOS shows no warning even without Apple's signature and notarization.
 
 Requirements: Node.js 24, git, and the Xcode Command Line Tools (for `swiftc`, used by the chat translation; you can build without it, and the translation button just won't appear)
 

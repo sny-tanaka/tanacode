@@ -1,8 +1,10 @@
 # v から始まるタグ（v0.1.0 など）をプッシュすると、Apple Silicon 用と Intel 用の zip と pkg（インストーラー）を作って、GitHub Releases の下書きに置く。
 # タグをプッシュできない環境（Claude Code の cloud のセッション）からは、develop で手動で起動する（workflow_dispatch）。
 # そのときは、ビルドが通ったあとに、このワークフローがタグを付けてプッシュする。
-# 自己署名の証明書（環境 release の Secrets の MACOS_SIGNING_P12_BASE64・MACOS_SIGNING_P12_PASSWORD）で署名する。Apple の公証はしていない。
-# 署名の要件が証明書で決まるので、バージョンが変わっても同じアプリとして扱われる（許可が残る）。仕組みは CONTRIBUTING.md の「署名」
+# Apple の Developer ID の証明書（環境 release の Secrets の MACOS_SIGNING_P12_BASE64・MACOS_SIGNING_P12_PASSWORD）で署名し、
+# 公証の API キー（APPLE_API_KEY_BASE64・APPLE_API_KEY_ID・APPLE_API_ISSUER）で、アプリと pkg を公証して staple する。
+# 署名の要件が Team ID で決まるので、バージョンが変わっても、証明書を更新しても同じアプリとして扱われる（許可が残る）。
+# 仕組みは CONTRIBUTING.md の「署名」
 # 下書きの中身を確かめてから公開する（release-publish.yml か GitHub の画面で）
 name: release
 
@@ -66,15 +68,23 @@ jobs:
       # タグとアプリのバージョンがずれていたら止める（package.json の version を上げ忘れないように）
       - name: バージョンを確かめる
         run: test "v$(node -p 'require("./package.json").version')" = "$TAG"
-      # 署名の証明書を一時のキーチェーンに取り込み、コード署名として信頼する（ランナーに画面は無いので、sudo で管理者のドメインに入れる。
-      # sudo 無しだと、認証のダイアログを待って止まる）。取り込めなければ、ここで止める
-      - name: 署名の証明書を取り込む
+      # 署名の証明書（Developer ID Application と Developer ID Installer を 1 つの p12 にしたもの）を一時のキーチェーンに取り込む。
+      # 証明書の鎖をたどれるよう、Apple の Developer ID の中間証明書（G2）も入れる（ランナーに入っていないことがある）。
+      # 公証の API キー（.p8）は一時のファイルに置き、electron-builder に APPLE_API_KEY で渡す。取り込めなければ、ここで止める
+      - name: 署名の証明書と公証のキーを取り込む
         env:
           P12_BASE64: ${{ secrets.MACOS_SIGNING_P12_BASE64 }}
           P12_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
+          API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
           if [ -z "$P12_BASE64" ] || [ -z "$P12_PASSWORD" ]; then
             echo "::error::署名の証明書の Secrets（MACOS_SIGNING_P12_BASE64・MACOS_SIGNING_P12_PASSWORD）がありません"
+            exit 1
+          fi
+          if [ -z "$API_KEY_BASE64" ] || [ -z "$API_KEY_ID" ] || [ -z "$API_ISSUER" ]; then
+            echo "::error::公証の API キーの Secrets（APPLE_API_KEY_BASE64・APPLE_API_KEY_ID・APPLE_API_ISSUER）がありません"
             exit 1
           fi
           keychain="$RUNNER_TEMP/signing.keychain-db"
@@ -86,42 +96,60 @@ jobs:
           security import "$RUNNER_TEMP/signing.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-          security find-certificate -c 'tanacode Code Signing' -p "$keychain" > "$RUNNER_TEMP/signing-cert.pem"
-          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k "$keychain" "$RUNNER_TEMP/signing-cert.pem"
-          rm -f "$RUNNER_TEMP/signing.p12" "$RUNNER_TEMP/signing-cert.pem"
+          curl -fsSL https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$RUNNER_TEMP/DeveloperIDG2CA.cer"
+          security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$keychain" || true
+          rm -f "$RUNNER_TEMP/signing.p12" "$RUNNER_TEMP/DeveloperIDG2CA.cer"
           security find-identity -v -p codesigning
+          # 2 つの証明書が、同じ Team ID のものとして有効なこと。ここで決まった Team ID を、下の確かめに使う
+          # Installer の証明書はコード署名の用途ではないので、basic で探す
+          team() { security find-identity -v -p "$1" | sed -nE "s/^ *[0-9]+\) [0-9A-F]{40} \"Developer ID $2: .+ \(([A-Z0-9]{10})\)\"$/\1/p" | head -n 1; }
+          team_app=$(team codesigning Application)
+          team_installer=$(team basic Installer)
+          if [ -z "$team_app" ] || [ "$team_app" != "$team_installer" ]; then
+            echo "::error::Developer ID Application と Developer ID Installer の証明書が、同じ Team ID でそろっていません（Application: ${team_app:-なし}・Installer: ${team_installer:-なし}）"
+            exit 1
+          fi
+          echo "TEAM_ID=$team_app" >> "$GITHUB_ENV"
+          printf '%s' "$API_KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+          echo "APPLE_API_KEY=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
       # 画面側のビルドはメモリを 4GB ほど使う。ランナー（メモリ 7GB）では Node の既定の上限（約 2GB）で止まるため、上限を上げる
       - run: npm run release
         env:
           NODE_OPTIONS: --max-old-space-size=6144
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
       # 翻訳の補助プログラムが入ったかを確かめる（electron-builder は、extraResources の元のファイルが無くても警告だけで進む）
       - name: 翻訳の補助プログラムを確かめる
         run: |
           for app in release/mac-arm64/tanacode.app release/mac/tanacode.app; do
             test -x "$app/Contents/Resources/tanacode-translate"
           done
-      # 署名を確かめる。ad-hoc のまま（要件が cdhash）や、別の証明書のものを、そのまま配らないため。
-      # アプリと翻訳の補助プログラムの要件に、取り込んだ証明書の SHA-1 が入っていること。zip に入れたあとも壊れていないこと
-      - name: 署名を確かめる
+      # 署名と公証を確かめる。ad-hoc のまま・別の Team ID の証明書・公証していないものを、そのまま配らないため。
+      # - アプリと翻訳の補助プログラム: 要件が Apple の証明書と Team ID で決まり、Hardened Runtime が付いていること
+      # - アプリ: 公証の票が staple され、Gatekeeper が「Notarized Developer ID」として通すこと。zip に入れたあとも同じこと
+      # - pkg: Developer ID Installer で署名され、公証の票が staple され、Gatekeeper が通すこと
+      - name: 署名と公証を確かめる
         run: |
-          hash=$(security find-identity -v -p codesigning | sed -nE 's/^ *[0-9]+\) ([0-9A-F]{40}) "tanacode Code Signing".*/\1/p' | tr 'A-F' 'a-f')
-          if [ -z "$hash" ]; then
-            echo "::error::署名の証明書が見つかりません"
-            exit 1
-          fi
+          fail() { echo "::error::$1"; exit 1; }
+          [ -n "$TEAM_ID" ] || fail 'Team ID が決まっていません'
+          notarized() {
+            out=$(spctl --assess --verbose=2 "$@" 2>&1) || fail "Gatekeeper が通しません: $out"
+            echo "$out"
+            case "$out" in *'source=Notarized Developer ID'*) ;; *) fail "公証されていません: $out" ;; esac
+          }
           check() {
             codesign --verify --deep --strict "$1"
             for target in "$1" "$1/Contents/Resources/tanacode-translate"; do
               requirement=$(codesign -d -r- "$target" 2>&1 | grep '^designated' || true)
               echo "$target: $requirement"
-              case "$requirement" in
-                *"certificate leaf = H\"$hash\""*) ;;
-                *)
-                  echo "::error::$target の署名の要件が、証明書 $hash になっていません"
-                  exit 1
-                  ;;
-              esac
+              case "$requirement" in *'anchor apple generic'*) ;; *) fail "$target の署名の要件が、Apple の証明書になっていません" ;; esac
+              printf '%s' "$requirement" | grep -Eq "certificate leaf\[subject\.OU\] = \"?$TEAM_ID\"?( |$)" \
+                || fail "$target の署名の要件が、Team ID $TEAM_ID になっていません"
+              codesign -d --verbose=2 "$target" 2>&1 | grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]*\(.*runtime' \
+                || fail "$target に Hardened Runtime が付いていません"
             done
+            xcrun stapler validate "$1"
+            notarized --type execute "$1"
           }
           for app in release/mac-arm64/tanacode.app release/mac/tanacode.app; do
             check "$app"
@@ -131,6 +159,13 @@ jobs:
             mkdir -p "$dir"
             ditto -x -k "$zip" "$dir"
             check "$dir/tanacode.app"
+          done
+          for pkg in release/*.pkg; do
+            signature=$(pkgutil --check-signature "$pkg")
+            echo "$signature"
+            printf '%s' "$signature" | grep -Eq "Developer ID Installer: .+ \($TEAM_ID\)" || fail "$pkg が Team ID $TEAM_ID の Developer ID Installer で署名されていません"
+            xcrun stapler validate "$pkg"
+            notarized --type install "$pkg"
           done
       # zip と pkg の SHA-256 を SHA256SUMS.txt にまとめる（ファイル名だけで書き、ダウンロードした場所で shasum -c できるようにする）
       - name: チェックサムを計算する
@@ -163,7 +198,7 @@ jobs:
 
           Homebrew なら \`brew install --cask sny-tanaka/tanacode/tanacode\`（更新は \`brew update && brew upgrade --cask tanacode\`）で、警告なしに入れられます。
 
-          ダウンロードした pkg・zip は、Apple の署名・公証をしていないため、初回に macOS の警告が出ます。開き方は [README](https://github.com/$GITHUB_REPOSITORY#ビルド済みのアプリreleases) に。
+          pkg・zip は Apple の Developer ID で署名し、公証済み。ダウンロードしたものも、そのまま開けます。
 
           <details>
           <summary>PR の一覧</summary>
@@ -205,6 +240,8 @@ jobs:
           fi
           echo "$TAG のリリース（id と下書きか）:"
           drafts
-      - name: 署名のキーチェーンを消す
+      - name: 署名のキーチェーンと公証のキーを消す
         if: always()
-        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+          rm -f "$RUNNER_TEMP/notary.p8"

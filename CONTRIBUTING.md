@@ -59,21 +59,29 @@ npm run dev
 
 ### ソースからビルドして使う
 
-`npm install` のあと `npm run install-app` を実行すると、ビルドして「アプリケーション」フォルダに入れます。手元でビルドしたものは、ダウンロードの印が付かないので `xattr` のコマンドは不要。
+`npm install` のあと `npm run install-app` を実行すると、ビルドして「アプリケーション」フォルダに入れます。手元でビルドしたものは、ダウンロードの印（quarantine 属性）が付かないので、Apple の署名・公証が無くても macOS の警告は出ません。
 
 - 動いているアプリの上に上書きせず、隣にコピーしてから名前の付け替えで入れ替えます。動いているアプリと Claude Code は、そのまま動き続けます。
 - 終了のダイアログで「動かしたまま終了」を選んで起動し直すと、新しいバージョンになります。
 
 ### 署名
 
-アプリの署名は、自己署名の証明書「tanacode Code Signing」です。ad-hoc で署名すると、アプリの要件がビルドごとの cdhash（`designated => cdhash H"…"`）になり、macOS がビルドのたびに別のアプリとして扱います（フォルダへのアクセス・通知・キーチェーンなどの許可を、毎回聞き直される）。証明書で署名すると、要件が `identifier "dev.tanacode.app" and certificate leaf = H"…"` になり、ビルドをまたいで同じアプリとして扱われます。
+配布するアプリと pkg は、Apple の Developer ID で署名し、Apple の公証（notarization）を通して staple します。ダウンロードしたものも、macOS の警告なしに開けます。
 
-- `npm run dist`・`npm run release` は、`scripts/electron-builder.mjs` を通して electron-builder を動かします。証明書がコード署名として信頼された状態でキーチェーンにあれば、その SHA-1 を `-c.mac.identity` に渡し、無ければ ad-hoc（`-`）で署名します。どちらで署名したかは、ビルドの最初に表示されます。
-- `npm run release` と `release.yml` は `--require` 付きで、証明書が無いと止まります（配布物を、うっかり ad-hoc で作らないため）。
-- `release.yml` は、環境 `release` の Secrets（`develop` のブランチと `v*` のタグからの実行だけに許している）の `MACOS_SIGNING_P12_BASE64`（p12 を base64 にしたもの）と `MACOS_SIGNING_P12_PASSWORD` から、証明書を一時のキーチェーンに取り込んで署名します。タグを付ける前に、アプリ（と翻訳の補助プログラム）の要件に証明書の SHA-1 が入っているかを確かめます。
+- 証明書は 2 つ。アプリには「Developer ID Application」、pkg には「Developer ID Installer」を使います。
+- 署名の要件は `identifier "dev.tanacode.app" and anchor apple generic and … certificate leaf[subject.OU] = <Team ID>` です。Team ID で決まるので、バージョンが変わっても、証明書を更新しても、macOS は同じアプリとして扱います（フォルダへのアクセス・通知・キーチェーンなどの許可が残る）。以前の自己署名の証明書「tanacode Code Signing」とは要件が違うため、そこから上げたときだけ、許可を 1 回聞き直されます。
+- 公証には Hardened Runtime が必須です。どのビルドにも Hardened Runtime を付け、`build/entitlements.mac.plist` の entitlements を、アプリ本体・Helper・同梱の実行ファイルに付けます。
+  - `com.apple.security.cs.allow-jit`: V8 の JIT。Electron の本体と、`ELECTRON_RUN_AS_NODE` で動かす MCP サーバー・フック・pty のホストに要ります。
+  - `com.apple.security.cs.disable-library-validation`: node-pty のネイティブモジュールを読み込むため。ad-hoc や自己署名で署名した手元・CI のビルドには Team ID が無く、ライブラリの検証で読み込みを止められます。CI の E2E を配布物と同じ entitlements で流すため、Developer ID のビルドにも付けます。
+  - カメラ・マイク・位置情報などは付けません（アプリの画面にもプレビューにも許していない）。足すときは、Hardened Runtime で止められないかを E2E で確かめます。
+- `npm run dist`・`npm run release` は、`scripts/electron-builder.mjs` を通して electron-builder を動かします。キーチェーンにある証明書を、Developer ID Application →自己署名の証明書「tanacode Code Signing」→ ad-hoc（`-`）の順に選び、その SHA-1 を `-c.mac.identity` に渡します。どれで署名したかは、ビルドの最初に表示されます。
+- `npm run release` と `release.yml` は `--require` 付きです。Developer ID Application・Developer ID Installer の証明書と、公証の API キーの環境変数（`APPLE_API_KEY`（.p8 のパス）・`APPLE_API_KEY_ID`・`APPLE_API_ISSUER`）がそろっていないと止まります（配布物を、うっかり ad-hoc や公証なしで作らないため）。そろっていれば、pkg を Developer ID Installer で署名し、アプリと pkg を公証して staple します。ふだんのビルドでは、環境変数があっても公証しません（`package.json` の `mac.notarize` は `false`）。
+- `release.yml` は、環境 `release` の Secrets（`develop` のブランチと `v*` のタグからの実行だけに許している）から、証明書と公証のキーを取り込みます。
+  - `MACOS_SIGNING_P12_BASE64`・`MACOS_SIGNING_P12_PASSWORD`: Developer ID Application と Developer ID Installer の証明書（秘密鍵ごと）を 1 つの p12 に書き出し、base64 にしたものと、そのパスワード。キーチェーンアクセスで 2 つの証明書を選んで「書き出す」と、1 つの p12 になります。
+  - `APPLE_API_KEY_BASE64`・`APPLE_API_KEY_ID`・`APPLE_API_ISSUER`: App Store Connect の「ユーザとアクセス → 統合 → App Store Connect API」で作るチームのキー（.p8 を base64 にしたもの）・キー ID・Issuer ID。アクセスは「Developer」で足ります。
+  - タグを付ける前に、アプリと翻訳の補助プログラムの要件が Apple の証明書と取り込んだ Team ID になっていること、Hardened Runtime が付いていること、アプリ（zip から出したものも）と pkg に公証の票が staple され、Gatekeeper（`spctl`）が「Notarized Developer ID」として通すことを確かめます。
 - `release.yml` は、型チェックとテストを流しません。代わりに、配るコミットが develop に入っているか（PR の CI を通ったものか）を確かめ、入っていなければ止めます。タグは手元から、どのコミットにも付けられるためです。
-- Apple の署名・公証はしていません。ダウンロードしたアプリには macOS の警告が出ます（README の手順）。pkg は署名していません。
-- 自分の Mac で試すだけなら、証明書は要りません（ad-hoc で署名します）。ビルドしても許可を残したいときは、キーチェーンアクセスの「証明書アシスタント → 証明書を作成」で、名前を `tanacode Code Signing`・アイデンティティのタイプを「自己署名ルート」・証明書のタイプを「コード署名」にして作ります。信頼されていないと表示されたら、証明書を開き、「信頼」の「コード署名」を「常に信頼」にします。
+- 自分の Mac で試すだけなら、証明書は要りません（ad-hoc で署名します）。ビルドしても許可を残したいときは、Developer ID Application の証明書をキーチェーンに入れるか、キーチェーンアクセスの「証明書アシスタント → 証明書を作成」で、名前を `tanacode Code Signing`・アイデンティティのタイプを「自己署名ルート」・証明書のタイプを「コード署名」にして作ります。信頼されていないと表示されたら、証明書を開き、「信頼」の「コード署名」を「常に信頼」にします。
 
 ### 開発版での注意
 
@@ -199,7 +207,7 @@ PR で、次のものを流します。develop への push では流しません
 | `ci.yml` | `storybook` | Storybook のビルド | ubuntu |
 | `ci.yml` | `cli` | 本物の claude（動作確認済のバージョン）での確認（`npm run coverage:cli`。下の「Claude Code との互換性の確かめ方」） | macOS |
 | `ci.yml` | `build` | アプリの JS をビルドする（`electron-vite build`。E2E のカバレッジのため、ソースマップ付き）。できた `out/` を `app` に渡す | ubuntu |
-| `ci.yml` | `app`（3 台） | `build` と並べて始め、`out/` の要らない準備を済ませてから `build` を待つ。`build` の `out/` から、配布と同じ手順で `.app` を作る（翻訳の補助プログラム・electron-builder。署名は ad-hoc）。同梱するもの（翻訳の補助・node-pty・Helper・ライセンスの表示）と署名も確かめる。できた `.app` で E2E（`npm run coverage:e2e`。カバレッジも測る）を、テストのファイルを 3 つに分けて流す | macOS |
+| `ci.yml` | `app`（3 台） | `build` と並べて始め、`out/` の要らない準備を済ませてから `build` を待つ。`build` の `out/` から、配布と同じ手順で `.app` を作る（翻訳の補助プログラム・electron-builder。署名は ad-hoc で、配布物と同じ Hardened Runtime と entitlements）。同梱するもの（翻訳の補助・node-pty・Helper・ライセンスの表示）と署名・Hardened Runtime・entitlements も確かめる。できた `.app` で E2E（`npm run coverage:e2e`。カバレッジも測る）を、テストのファイルを 3 つに分けて流す | macOS |
 | `ci.yml` | `check` | ほかのジョブが全部通ったかを確かめ、3 つのカバレッジ（E2E は分割ごと）を合わせて下限を確かめる（下の「カバレッジ」） | ubuntu |
 | `demo-site.yml` | `tour`（PR では `build` は飛ばす） | デモのサイトをビルドし、ツアーが最後まで流れるかを PC とスマホで確かめる（下の「デモのサイト」） | ubuntu |
 
