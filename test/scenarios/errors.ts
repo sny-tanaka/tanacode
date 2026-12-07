@@ -155,6 +155,12 @@ export function checkToolInterrupt(entries: TranscriptEntry[], events: ChatEvent
   expect(entries.some(isInterruption)).toBe(true);
 }
 
+// 会話ログに中断の行があるか。チャットのターンの終わりは stream-json の result から、会話ログの行はファイルを追って届くので、
+// ターンが終わって手が空いた時点では、まだ読んでいないことがある。確かめる前に、これが true になるまで待つ
+export function hasInterruption(entries: TranscriptEntry[]): boolean {
+  return entries.some(isInterruption);
+}
+
 // 中断の行（-p では TUI と違い interruptedMessageId が付かない。実測 2.1.296）
 function isInterruption(entry: TranscriptEntry): boolean {
   const content = entry.message?.content;

@@ -33,6 +33,7 @@ import {
   checkToolInterrupt,
   checkWaitInterrupt,
   conversationsFor,
+  hasInterruption,
 } from '../scenarios/errors';
 import { ClaudeRun, claudeVersion, shown } from './claude-run';
 import { MockApi } from './mock-api';
@@ -44,6 +45,15 @@ import { MockApi } from './mock-api';
 // 台本ごとに /clear で会話を分ける（モックは会話のはじめの発言で台本を選ぶため）
 
 const version = claudeVersion();
+
+// 落ちたときに添える会話ログの中身。まだ無ければ空
+function readOrEmpty(file: string): string {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch {
+    return '';
+  }
+}
 
 describe(`Claude Code ${version} の失敗と中断`, () => {
   let api: MockApi;
@@ -61,6 +71,19 @@ describe(`Claude Code ${version} の失敗と中断`, () => {
   const has = (check: (e: ChatEvent) => boolean) => () => events().some(check);
   const idle = () => run.waitUntil('手が空く', () => run.idle, 30_000);
   const interrupt = () => run.manager.interrupt(run.sessionId!);
+  // 中断したターンの終わりを待つ。チャットのターンの終わりは stream-json の result から届き、会話ログの中断の行は
+  // ファイルを追って（TranscriptTail）別に届くので、手が空いた時点ではまだ読んでいないことがある（CI で、読む前に確かめて落ちた）。
+  // アプリは今の claude のターンの終わりを result で決め、会話ログのターンの終わりは使わないので、行が遅れても画面は変わらない。
+  // 中断の行が会話ログに書かれることは確かめたいので、読むまで待つ。来なければ、原因を読めるよう、読んだ行と会話ログの中身を添えて落とす
+  async function untilInterrupted(): Promise<void> {
+    await run.waitUntil('ターンの終わり', has((e) => e.type === 'turn-end'));
+    await idle();
+    await run.waitUntil('会話ログの中断の行', () => hasInterruption(entries())).catch((error: Error) => {
+      const read = entries().map((e) => e.type).join(', ');
+      const file = readOrEmpty(run.transcript()).split('\n').slice(-10).join('\n');
+      throw new Error(`${error.message}\n読んだ行: ${read}\n会話ログの終わり:\n${file}\nstream-json の終わり:\n${run.streamLines().slice(-5).join('\n')}`);
+    });
+  }
 
   // 新しい会話にして、発言を送る
   async function begin(text: string, { clear = true } = {}): Promise<void> {
@@ -109,8 +132,7 @@ describe(`Claude Code ${version} の失敗と中断`, () => {
     // 送った発言そのものが会話ログに書かれ、応答を待っているところで中断する
     await run.waitUntil('応答を待つ', () => run.activities.at(-1)?.phase === 'waiting' && run.seen.slice(from).some((s) => s.entry.type === 'user'));
     interrupt();
-    await run.waitUntil('ターンの終わり', has((e) => e.type === 'turn-end'));
-    await idle();
+    await untilInterrupted();
     checkEarlyInterrupt(entries(), events());
     // 会話ログを読み直しても、発言は残っている（TUI と違い、入力欄に戻して会話から外すことはない）
     const log = await readChatLog(run.transcript(), run.cwd);
@@ -124,8 +146,7 @@ describe(`Claude Code ${version} の失敗と中断`, () => {
     await run.waitUntil('ツールの結果', has((e) => e.type === 'tool-result' && e.id === 'toolu_wait'), 30_000);
     await run.waitUntil('2 つ目の応答を待つ', () => !run.idle);
     interrupt();
-    await run.waitUntil('ターンの終わり', has((e) => e.type === 'turn-end'));
-    await idle();
+    await untilInterrupted();
     checkWaitInterrupt(entries(), events());
   });
 
@@ -133,8 +154,7 @@ describe(`Claude Code ${version} の失敗と中断`, () => {
     await begin(TOOL_PROMPT);
     await untilDone('ツールの実行', () => events().some((e) => e.type === 'tool-use' && e.id === 'toolu_long') && run.activities.at(-1)?.phase === 'working');
     interrupt();
-    await run.waitUntil('ターンの終わり', has((e) => e.type === 'turn-end'));
-    await idle();
+    await untilInterrupted();
     checkToolInterrupt(entries(), events());
   });
 
