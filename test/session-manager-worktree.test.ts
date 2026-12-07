@@ -142,6 +142,24 @@ describe('createInWorktree', () => {
     expect(app.manager.worktreeSetup(id)).toEqual({ installsFailed: [{ dir: 'pkg', command: 'yarn install', exitCode: 1 }], notCopied: [], error: null });
   });
 
+  it('initialize に答えたあと、起動の確かめ（get_settings）が済む前に用意が終わっても、受け付けたことは 1 回だけ出す', async () => {
+    start();
+    // get_settings には、テストが答えるまで答えない
+    app.answers.set('get_settings', null);
+    prepare.mockResolvedValueOnce(EMPTY);
+    const { creating, pipe, session } = await begin();
+    createWorktree(session);
+    const id = await creating;
+    initialized(pipe);
+    // 用意が先に終わる（initialize の答えを受けているので、ここで受け付ける）
+    await app.waitFor('受け付け', () => app.manager.snapshot(id).events.some((e) => e.type === 'ready'));
+    await app.waitFor('get_settings', () => pipe.requests('get_settings').length > 0);
+    // あとから起動の確かめが済んでも、もう受け付けているので、出し直さない
+    pipe.respond(pipe.requests('get_settings')[0].request_id, {});
+    await app.waitFor('起動の確かめ', () => app.manager.stateOf(id) === 'idle');
+    expect(app.manager.snapshot(id).events.filter((e) => e.type === 'ready')).toHaveLength(1);
+  });
+
   it('node_modules を用意できなくても（失敗）、worktree で始めたことを知らせて受け付ける', async () => {
     start();
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});

@@ -196,9 +196,13 @@ describe('ターミナルモードの間', () => {
     const { id } = await chatting();
     await app.manager.setTerminalMode(id, true);
     const notified = app.attentions.length;
-    app.manager.permissionRequested(id, { tool_name: 'Bash', tool_input: { command: 'rm -rf build' } }, Date.now());
+    const at = Date.now();
+    app.manager.permissionRequested(id, { tool_name: 'Bash', tool_input: { command: 'rm -rf build' } }, at);
     expect(app.manager.summary(id)?.attention).toBe('permission');
     expect(app.manager.stateOf(id)).toBe('terminal');
+    expect(app.attentions.length).toBe(notified + 1);
+    // ファイルの変化は、1 回の書き込みで何度か知らされることがある。同じ書き込み（同じ時刻）では、もう一度通知しない
+    app.manager.permissionRequested(id, { tool_name: 'Bash', tool_input: { command: 'rm -rf build' } }, at);
     expect(app.attentions.length).toBe(notified + 1);
     app.append(id, line.toolResult('toolu_x', 'removed'));
     await app.waitFor('答えた', () => app.manager.summary(id)?.attention === null);

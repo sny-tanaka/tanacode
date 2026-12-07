@@ -12,6 +12,7 @@ vi.mock('electron', () => import('./helpers/fake-electron').then((m) => m.electr
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
   HOST.scripts.length = 0;
+  HOST.answer = null;
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -41,6 +42,48 @@ const brief = (page: Page): string[] =>
 
 // keepHumanFocus（本物の入力のあと、人のフォーカスを戻す）を使った回数（アプリの画面で、今のフォーカスを覚えたスクリプトの数）
 const focusGuards = () => HOST.scripts.filter((s) => s.includes('__tanacodeKeepFocus ??=')).length;
+
+describe('人のフォーカスを戻す（keepHumanFocus）', () => {
+  // 覚えた（true）あと、見るスクリプトに state を返す。見るたびに onLook を呼ぶ（人の入力を起こす）。戻すスクリプトの数を返す
+  const guard = (state: string, onLook: () => void = () => {}) => {
+    HOST.answer = (code) => {
+      if (code.includes('__tanacodeKeepFocus ??=')) return true;
+      if (code.includes("'not yet'")) {
+        onLook();
+        return state;
+      }
+      return undefined;
+    };
+    return () => HOST.scripts.filter((s) => s.includes('k.el.focus(')).length;
+  };
+  const hover = async () => {
+    const { call, open } = setup();
+    const page = open('http://localhost:3000/');
+    page.page.locate = () => found({ x: 100, y: 50, width: 201, height: 40 });
+    return { page, hover: () => call('hover', { selector: '#menu' }) };
+  };
+
+  it('送ったあとに、webview の要素へフォーカスが移っていたら、元の場所へ戻す', async () => {
+    const restored = guard('moved');
+    const { hover: run } = await hover();
+    await run();
+    expect(restored()).toBe(1);
+  });
+
+  it('見ている間に、人がこのタブのページを押した・打った（input-event）なら戻さない。押す・打つ以外の入力では、人の操作とみなさない', async () => {
+    const { page, hover: run } = await hover();
+    const restored = guard('not yet', () => {
+      // 種類の無い入力・マウスを動かしただけでは、まだ人の操作とみなさない
+      page.emit('input-event', {}, {});
+      page.emit('input-event', {}, { type: 'mouseMove' });
+      page.emit('input-event', {}, { type: 'mouseDown' });
+    });
+    await run();
+    expect(restored()).toBe(0);
+    // 見たのは 1 回だけ（人が押したので、待たずにやめた）
+    expect(HOST.scripts.filter((s) => s.includes("'not yet'"))).toHaveLength(1);
+  });
+});
 
 describe('マウスを乗せる（hover）', () => {
   it('selector: 枠を出してから、要素の真ん中へ本物のマウスを動かす（mouseMoved だけ。押さない）。人のフォーカスを守る', async () => {
