@@ -14,13 +14,15 @@ import { CUT_CALLS_PER_10S, GZIP_MIN_BYTES, IDLE_MS, MAX_CALLS_PER_10S, MAX_TICK
 const ORIGIN = 'https://mac.example.ts.net';
 const HOST = 'mac.example.ts.net';
 const TOKEN = 'secret-token';
-const session = (over: Partial<RemoteSession> = {}): RemoteSession => ({
+// 期限は now から数える。サーバーの時計（start の clock）で判定するテストでは、now に clock.now を渡す
+// （本物の時計とずれると、期限のちょうど境目を確かめるテストが、ずれの分だけ通ったり落ちたりする）
+const session = (over: Partial<RemoteSession> = {}, now = Date.now()): RemoteSession => ({
   sessionId: 's1',
   tokenHash: createHash('sha256').update(TOKEN).digest('hex'),
   registrationId: 'r1',
   profileIds: ['default'],
-  expiresAt: Date.now() + 60 * 60 * 1000,
-  lastActive: Date.now(),
+  expiresAt: now + 60 * 60 * 1000,
+  lastActive: now,
   ...over,
 });
 
@@ -50,7 +52,7 @@ async function start(appRoot: string | null = null): Promise<Started> {
       core.handle({ type: 'auth-result', id, ok: false, error: 'bad' });
     });
   }, () => clock.now, appRoot);
-  core.handle({ type: 'session-add', session: session() });
+  core.handle({ type: 'session-add', session: session({}, clock.now) });
   core.handle({ type: 'listen', config: { port: 0, publicOrigin: ORIGIN, language: 'ja' } });
   const port = await waitFor(() => {
     const listening = posted.find((m) => m.type === 'listening');
@@ -434,7 +436,7 @@ describe('WebSocket の口', () => {
     (core as unknown as { expire(): void }).expire();
     expect(posted).toContainEqual({ type: 'session-expired', sessionId: 's1' });
     clock.now -= IDLE_MS + 1;
-    core.handle({ type: 'session-add', session: session() });
+    core.handle({ type: 'session-add', session: session({}, clock.now) });
     const client = await open(port, { host: HOST, origin: ORIGIN, cookie });
     client.ws.send(JSON.stringify({ type: 'hello', ticket: value }));
     expect(await client.closed).toBe(4002);
