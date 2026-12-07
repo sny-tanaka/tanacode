@@ -19,11 +19,13 @@ describe('scripts/compat-table.mjs', () => {
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ version: app }));
     writeFileSync(join(dir, 'compat.json'), JSON.stringify({ rows }));
   };
-  // その版の控えの行の目録（中身は、比べて同じか違うかが分かればよい）
-  const inventory = (version: string, kinds: string[]) => {
+  // そのバージョンの控えの行の目録（中身は、比べて同じか違うかが分かればよい）。kinds: 会話ログの種類（フィールドは type だけ）か、
+  // 種類ごとのフィールドの一覧。stream: stream-json の種類
+  const inventory = (version: string, kinds: string[] | Record<string, string[]>, stream: string[] = []) => {
     const d = join(dir, 'test', 'fixtures', 'claude-code', version);
     mkdirSync(d, { recursive: true });
-    writeFileSync(join(d, 'inventory.json'), JSON.stringify({ transcript: Object.fromEntries(kinds.map((k) => [k, ['type']])), stream: {} }));
+    const transcript = Array.isArray(kinds) ? Object.fromEntries(kinds.map((k) => [k, ['type']])) : kinds;
+    writeFileSync(join(d, 'inventory.json'), JSON.stringify({ transcript, stream: Object.fromEntries(stream.map((k) => [k, ['type']])) }));
   };
   const update = (version: string) =>
     execFileSync(process.execPath, ['--input-type=module', '-e', `import { updateCompatTable } from ${JSON.stringify(pathToFileURL(SCRIPT).href)}; updateCompatTable(${JSON.stringify(version)});`], { cwd: dir, stdio: 'pipe' });
@@ -68,13 +70,56 @@ describe('scripts/compat-table.mjs', () => {
     expect(parseCompatTable(JSON.parse(table()))).not.toBeNull();
   });
 
-  it('目録の種類・フィールドが増えただけなら、いまのアプリの行も上げる（知らないものは読み飛ばすので、直さなくても読める）', () => {
+  it('目録のフィールドが増えただけなら、いまのアプリの行も上げる（知らないフィールドは読み飛ばすので、直さなくても読める）', () => {
     setup('2.2.3', [{ app: '>=2.2.0', claudeCode: '2.1.305' }]);
-    inventory('2.1.305', ['user']);
-    inventory('2.1.306', ['user', 'system/new']);
+    inventory('2.1.305', { user: ['type'] });
+    inventory('2.1.306', { user: ['type', 'toolLimits'] });
     update('2.1.306');
     expect(rows()).toEqual([{ app: '>=2.2.0', claudeCode: '2.1.306' }]);
     expect(current()).toBe('2.1.306');
+  });
+
+  it('増えた種類が、その行のバージョン以下のどれかの目録に出ていれば（公開済みのアプリが知っている）、いまのアプリの行も上げる', () => {
+    setup('2.2.3', [{ app: '>=2.2.0', claudeCode: '2.1.305' }]);
+    // 2.1.304 では出て、2.1.305 では出なかった種類（台本で出るかが揺れたもの）。2.1.306 より新しい目録は見ない
+    inventory('2.1.304', ['user', 'attachment/hook_non_blocking_error']);
+    inventory('2.1.305', ['user']);
+    inventory('2.1.306', ['user', 'attachment/hook_non_blocking_error']);
+    update('2.1.306');
+    expect(rows()).toEqual([{ app: '>=2.2.0', claudeCode: '2.1.306' }]);
+  });
+
+  it('公開済みのアプリが知らない種類が増えたら（チャットに未知のイベントとして出る）、いまのアプリの行は据え置き、次にリリースするバージョンで行を分ける', () => {
+    setup('3.2.0', [{ app: '>=3.0.9', claudeCode: '2.1.336' }]);
+    inventory('2.1.336', ['user']);
+    inventory('2.1.337', ['user', 'api-request-route']);
+    update('2.1.337');
+    expect(rows()).toEqual([
+      { app: '>=3.0.9 <3.2.1', claudeCode: '2.1.336' },
+      { app: '>=3.2.1', claudeCode: '2.1.337' },
+    ]);
+    expect(current()).toBe('2.1.336');
+    // 3.2.1 を出す前に次のバージョンが通っても、公開済みの 3.2.0 の行は、2.1.336 の目録と比べて据え置く（増えたのがフィールドだけでも、
+    // 2.1.337 で増えた種類は 2.1.336 以下の目録に無いので、知らないまま）
+    inventory('2.1.338', { user: ['type'], 'api-request-route': ['type', 'provider'] });
+    update('2.1.338');
+    expect(rows()).toEqual([
+      { app: '>=3.0.9 <3.2.1', claudeCode: '2.1.336' },
+      { app: '>=3.2.1', claudeCode: '2.1.338' },
+    ]);
+    expect(current()).toBe('2.1.336');
+    expect(parseCompatTable(JSON.parse(table()))).not.toBeNull();
+  });
+
+  it('stream-json の種類が増えたときも、公開済みのアプリが知らなければ据え置く', () => {
+    setup('2.2.3', [{ app: '>=2.2.0', claudeCode: '2.1.305' }]);
+    inventory('2.1.305', ['user'], ['system/init']);
+    inventory('2.1.306', ['user'], ['system/init', 'system/new_event']);
+    update('2.1.306');
+    expect(rows()).toEqual([
+      { app: '>=2.2.0 <2.2.4', claudeCode: '2.1.305' },
+      { app: '>=2.2.4', claudeCode: '2.1.306' },
+    ]);
   });
 
   it('リリースしたあと（次の行がいまのアプリの行になった）は、その行を差が無ければ上げる', () => {
