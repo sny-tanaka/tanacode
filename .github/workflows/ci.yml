@@ -54,36 +54,42 @@ jobs:
       - run: npm run typecheck
       # 型が合わなくても、単体テストの結果も出す。
       # テストの worker が SIGSEGV などで落ちたときの手がかりに、コアダンプを TANACODE_TEST_CRASH_DIR に出す（落ちたファイルとテストの印も、
-      # 同じフォルダに残る。test/worker-crash-setup.ts）。ubuntu の既定ではコアダンプは apport に渡されて残らないので、置き場所を変える
+      # 同じフォルダに残る。test/worker-crash-setup.ts）。ubuntu の既定ではコアダンプは apport に渡されて残らないので、置き場所を変える。
+      # この準備は手がかりのためだけなので、失敗しても警告だけにして、テストは流す
       - if: ${{ !cancelled() }}
         run: |
           mkdir -p "$TANACODE_TEST_CRASH_DIR"
-          sudo sysctl -w kernel.core_pattern="$TANACODE_TEST_CRASH_DIR/core.%p"
-          ulimit -c unlimited
+          sudo sysctl -w kernel.core_pattern="$TANACODE_TEST_CRASH_DIR/core.%p" || echo "::warning::コアダンプの置き場所を変えられませんでした（worker が落ちても、ネイティブのスタックは残りません）"
+          ulimit -c unlimited || echo "::warning::コアダンプの大きさの上限を外せませんでした（worker が落ちても、ネイティブのスタックは残りません）"
           npm run coverage
         env:
           TANACODE_TEST_CRASH_DIR: ${{ runner.temp }}/vitest-crash
-      # 落ちた worker のコアダンプがあれば、gdb でネイティブのスタックを読んで残す（コアダンプそのものは大きいので残さない）
+      # 落ちた worker のコアダンプがあれば、gdb でネイティブのスタックを読んで stack-<pid>.txt に書く。
+      # コアダンプはプロセスのメモリの中身なので、途中で失敗しても必ず消し（trap）、artifact にも上げない
       - name: 落ちた worker のネイティブのスタックを読む
         if: failure()
         run: |
+          trap 'rm -f "$TANACODE_TEST_CRASH_DIR"/core.*' EXIT
           shopt -s nullglob
           cores=("$TANACODE_TEST_CRASH_DIR"/core.*)
           [ ${#cores[@]} -gt 0 ] || exit 0
           command -v gdb > /dev/null || { sudo apt-get update -q && sudo apt-get install -y -q gdb; }
           for core in "${cores[@]}"; do
-            gdb -batch -ex 'info signals SIGSEGV' -ex 'thread apply all bt 40' "$(command -v node)" "$core" > "$core.txt" 2>&1 || true
-            head -n 80 "$core.txt"
-            rm "$core"
+            out="$TANACODE_TEST_CRASH_DIR/stack-${core##*.}.txt"
+            gdb -batch -ex 'thread apply all bt 40' "$(command -v node)" "$core" > "$out" 2>&1 || true
+            head -n 80 "$out"
           done
         env:
           TANACODE_TEST_CRASH_DIR: ${{ runner.temp }}/vitest-crash
+      # 上げるのは、印（*.json）と、gdb で読んだスタック（stack-*.txt）だけ
       - name: 落ちた worker の記録を残す
         if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: vitest-crash-unit
-          path: ${{ runner.temp }}/vitest-crash/
+          path: |
+            ${{ runner.temp }}/vitest-crash/*.json
+            ${{ runner.temp }}/vitest-crash/stack-*.txt
           if-no-files-found: ignore
           retention-days: 7
           overwrite: true
