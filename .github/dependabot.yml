@@ -17,15 +17,16 @@ updates:
     commit-message:
       prefix: chore
     ignore:
-      # 型は、アプリが動く Node（Electron 44 の中の Node 24）に合わせる。Electron を上げて中の Node が変わったら、ここも上げる
+      # 型は、アプリが動く Node（Electron 45 の中の Node 24）に合わせる。Electron を上げて中の Node が変わったら、ここも上げる
       - dependency-name: '@types/node'
         versions: ['>=25']
-    # 上から順に当てはめ、最初に合ったものに入る
+    # 上から順に当てはめ、最初に合ったものに入る。どのまとめにも入らないものは、1 つずつの PR になる
     groups:
       storybook:
         patterns: ['storybook', '@storybook/*']
       vitest:
         patterns: ['vitest', '@vitest/*']
+      # xterm と react もアプリに入るが、本体と付属（アドオン・react-dom）の版をそろえないと動かないので、それぞれ 1 本の PR にまとめる
       xterm:
         patterns: ['@xterm/*']
       react:
@@ -33,16 +34,23 @@ updates:
       dev-tools:
         patterns: ['*']
         exclude-patterns:
-          # アプリに入るもの
+          # アプリに入るもの（1 つずつの PR にする）。package.json の dependencies か、画面にまとめる依存を足したら、ここにも足す
+          # Electron の本体
           - electron
-          - node-pty
+          # dependencies（main が node_modules ごと持つ）
+          - '@1password/sdk'
+          - '@simplewebauthn/server'
           - diff
-          - mermaid
-          - monaco-editor
+          - node-pty
+          - ws
+          # 画面にまとめる依存（devDependencies だが、ビルドで画面に入る）
+          - '@fontsource/*'
+          - dompurify
           - marked
           - marked-cjk-friendly
-          - dompurify
-          - '@fontsource/*'
+          - mermaid
+          - monaco-editor
+          - qrcode
         update-types: ['minor', 'patch']
 
   - package-ecosystem: github-actions

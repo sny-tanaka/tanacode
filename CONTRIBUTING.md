@@ -2300,10 +2300,12 @@ worktree のセッションでは、ユーザーの操作（許可した子セ�
 
 ## 依存の更新
 
-- Node のバージョンは、アプリが動く Node（Electron の中の Node）に合わせます。今は Electron 44 の中の Node 24 なので、開発・CI（`actions/setup-node` の `node-version`）・`@types/node` を、どれも 24 にしています。Electron を上げて中の Node が変わったら、この 3 つと README・この文書の「必要なもの」をまとめて上げます。
+- Node のバージョンは、アプリが動く Node（Electron の中の Node）に合わせます。今は Electron 45 の中の Node 24 なので、開発・CI（`actions/setup-node` の `node-version`）・`@types/node` を、どれも 24 にしています。Electron を上げて中の Node が変わったら、この 3 つと README・この文書の「必要なもの」をまとめて上げます。
 - 依存の更新の PR は、Dependabot が週 1 回（月曜の朝）作ります。設定は `.github/dependabot.yml`。
   - 出てから 7 日たったバージョンだけにします（公開の直後に乗っ取られたパッケージを掴まないため）。
   - 開発の道具のマイナー・パッチは、1 本の PR にまとめます。アプリに入るもの（electron・画面にまとめる依存・`dependencies`）は、1 つずつの PR にします。中身を見てからマージしてください。
+    - 開発の道具のまとめ（dev-tools）は、`exclude-patterns` に並べたもの以外をすべて拾います。`dependencies` か画面にまとめる依存を足したら、`exclude-patterns` にも足します（足し忘れると、開発の道具の PR に混ざる）。
+    - xterm（`@xterm/*`）と react（react・react-dom と型）はアプリに入りますが、本体と付属の版をそろえないと動かないので、それぞれ 1 本の PR にまとめます。
   - ほかの依存の対応の範囲に縛られるものは、`ignore` で止めています（`@types/node` は Node に合わせて 24 系まで）。縛りが外れたら、`ignore` から外します。
 - 脆弱性の警告と、その修正の PR は、これとは別に Dependabot から届きます。対応の手順は `/security`。Chromium の脆弱性は Dependabot では警告されないので、Electron のリリース（https://releases.electronjs.org/）で、修正の取り込み（Backported fixes）を確かめます。
 - npm 11 は、インストールのときに動くスクリプトを、`package.json` の `allowScripts` に書いたものだけに絞ろうとしています（今は警告だけ）。node-pty（ネイティブのモジュール）と esbuild は許し、Windows の配布にだけ使う electron-winstaller は止めています。スクリプトを持つ依存が増えて警告が出たら、中身を確かめてから `npm approve-scripts <パッケージ> --no-allow-scripts-pin` で足します（バージョンを固定しないのは、Dependabot の更新のたびに書き直さずに済むようにするため）。
