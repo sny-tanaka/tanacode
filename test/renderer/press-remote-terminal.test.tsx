@@ -179,17 +179,10 @@ describe('スマホの画面: ターミナルモードの Claude の画面（Cla
 
 describe('スマホの画面: ターミナルのパネル（TerminalPanel）', () => {
   const panel = (visible: boolean) => <TerminalPanel sessionId="s1" open visible={visible} onOpen={() => {}} onClose={() => {}} />;
-  // 引き継いだタブが出て、見せるタブの xterm ができるまで待つ。xterm は、タブを出したあとの useEffect で作るので、タブが出ただけでは
-  // まだ無いことがある（React が描いたあとに一度手を離すと、effect は次の番に回る。CI のように遅いと起こる）
-  const shown = (tabs: number) =>
-    waitFor(() => {
-      expect(screen.queryAllByRole('tab')).toHaveLength(tabs);
-      expect(xterm.FakeTerminal.all.length).toBeGreaterThan(0);
-    });
 
   it('見ている間だけ出力を受け取る。見え始めたら今の画面と大きさを読み直し、Mac が変えた大きさにも合わせる', async () => {
     const view = render(panel(true));
-    await shown(1);
+    await waitFor(() => expect(screen.queryAllByRole('tab')).toHaveLength(1));
     const term = xterm.FakeTerminal.all[0];
     // スマホの画面からは、測らず、pty の大きさも変えない
     expect(api.argsOf('shell.resize')).toEqual([]);
@@ -236,9 +229,11 @@ describe('スマホの画面: ターミナルのパネル（TerminalPanel）', (
     const snap = (owner: string, id: string, screen: string): ShellSnapshot => ({ owner, id, name: 'zsh', title: null, task: false, exitCode: null, cols: 80, rows: 24, screen });
     shells = [snap('s1', 'a1', 'A1 の画面'), snap('s1', 'a2', 'A2 の画面'), snap('s2', 'b1', 'B1 の画面')];
     render(panel(true));
-    await shown(2);
-    // 見ているセッションの、選んでいるタブだけ（ほかのタブ・ほかのセッションのターミナルは、まだ作らない）
-    expect(xterm.FakeTerminal.all.map((t) => t.written)).toEqual([['A1 の画面']]);
+    await waitFor(() => expect(screen.queryAllByRole('tab')).toHaveLength(2));
+    // 見ているセッションの、選んでいるタブだけ（ほかのタブ・ほかのセッションのターミナルは、まだ作らない）。
+    // 見せるタブの xterm は、タブを出したあとの useEffect で作るので、タブが出ただけではまだ無いことがある
+    // （React が描いたあとに一度手を離すと、effect は次の番に回る。CI のように遅いと起こる）。中身そのものを待つ
+    await waitFor(() => expect(xterm.FakeTerminal.all.map((t) => t.written)).toEqual([['A1 の画面']]));
     // 作っていない間に届いた出力は、写しのあとに書く
     act(() => api.emit('shell.onData', { id: 'a2', data: '後の出力' }));
     fireEvent.click(screen.getAllByRole('tab')[1]);
@@ -248,7 +243,7 @@ describe('スマホの画面: ターミナルのパネル（TerminalPanel）', (
 
   it('読み直しの返事が届く前に隠したら、書かない', async () => {
     const view = render(panel(true));
-    await shown(1);
+    await waitFor(() => expect(screen.queryAllByRole('tab')).toHaveLength(1));
     view.rerender(panel(false));
     let resolve: (value: ShellSnapshot[]) => void = () => {};
     api = mockApi({ 'shell.attach': () => new Promise((r) => (resolve = r)) });
