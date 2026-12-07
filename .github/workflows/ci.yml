@@ -52,9 +52,41 @@ jobs:
       # Electron の本体は使わないので落とさない。node_modules はキャッシュから戻す（.github/actions/npm-ci）
       - uses: ./.github/actions/npm-ci
       - run: npm run typecheck
-      # 型が合わなくても、単体テストの結果も出す
+      # 型が合わなくても、単体テストの結果も出す。
+      # テストの worker が SIGSEGV などで落ちたときの手がかりに、コアダンプを TANACODE_TEST_CRASH_DIR に出す（落ちたファイルとテストの印も、
+      # 同じフォルダに残る。test/worker-crash-setup.ts）。ubuntu の既定ではコアダンプは apport に渡されて残らないので、置き場所を変える
       - if: ${{ !cancelled() }}
-        run: npm run coverage
+        run: |
+          mkdir -p "$TANACODE_TEST_CRASH_DIR"
+          sudo sysctl -w kernel.core_pattern="$TANACODE_TEST_CRASH_DIR/core.%p"
+          ulimit -c unlimited
+          npm run coverage
+        env:
+          TANACODE_TEST_CRASH_DIR: ${{ runner.temp }}/vitest-crash
+      # 落ちた worker のコアダンプがあれば、gdb でネイティブのスタックを読んで残す（コアダンプそのものは大きいので残さない）
+      - name: 落ちた worker のネイティブのスタックを読む
+        if: failure()
+        run: |
+          shopt -s nullglob
+          cores=("$TANACODE_TEST_CRASH_DIR"/core.*)
+          [ ${#cores[@]} -gt 0 ] || exit 0
+          command -v gdb > /dev/null || { sudo apt-get update -q && sudo apt-get install -y -q gdb; }
+          for core in "${cores[@]}"; do
+            gdb -batch -ex 'info signals SIGSEGV' -ex 'thread apply all bt 40' "$(command -v node)" "$core" > "$core.txt" 2>&1 || true
+            head -n 80 "$core.txt"
+            rm "$core"
+          done
+        env:
+          TANACODE_TEST_CRASH_DIR: ${{ runner.temp }}/vitest-crash
+      - name: 落ちた worker の記録を残す
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: vitest-crash-unit
+          path: ${{ runner.temp }}/vitest-crash/
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
       - uses: actions/upload-artifact@v7
         with:
           name: coverage-unit
