@@ -56,6 +56,9 @@ if (mode === 'hits') {
       // 指定すると vitest.config.ts の setupFiles を置き換えるので、そちらのもの（clean-env.ts）も並べる。外すと、tanacode や
       // Claude Code の中のシェルで流したときに、セッションの環境変数がテストに漏れて、元のコードのままで落ちる
       setupFiles: [CLEAN_ENV, SETUP],
+      // worker が落ちたときの記録（test/worker-trace.ts・test/worker-crash-setup.ts）は使わない。下の host は SIGKILL で止めるので
+      // 後片付けが走らず、印のフォルダが tmp に残るため。こちらもそろえて外す
+      globalSetup: [],
       coverage: { enabled: false },
     },
     { plugins: [replace] },
@@ -106,6 +109,9 @@ if (mode === 'host') {
       reporters: [quiet],
       maxWorkers: 1,
       bail: 1,
+      // 上の hits と同じく、worker が落ちたときの記録は使わない（setupFiles は clean-env.ts だけにする）
+      setupFiles: [CLEAN_ENV],
+      globalSetup: [],
       coverage: { enabled: false },
       sequence: { sequencer: InOrder },
     },
