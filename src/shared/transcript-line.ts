@@ -105,6 +105,9 @@ const IGNORED_TYPES = new Set([
   'api-request',
   'api-request-blob',
   'api-request-shape',
+  // API の呼び出しの経路の控え（2.1.337 から。provider（customEndpoint など）・credential（key・login など）・sessionId だけ。
+  // Claude Code が自分で使う付帯情報で、会話の中身ではない）
+  'api-request-route',
   // Claude アプリの成果物（コメントの見張り・自動の反応）とフレームへのリンク
   'artifact-comment-monitor',
   'artifact-autoreact-ledger',
