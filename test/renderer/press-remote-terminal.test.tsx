@@ -230,8 +230,10 @@ describe('スマホの画面: ターミナルのパネル（TerminalPanel）', (
     shells = [snap('s1', 'a1', 'A1 の画面'), snap('s1', 'a2', 'A2 の画面'), snap('s2', 'b1', 'B1 の画面')];
     render(panel(true));
     await waitFor(() => expect(screen.queryAllByRole('tab')).toHaveLength(2));
-    // 見ているセッションの、選んでいるタブだけ（ほかのタブ・ほかのセッションのターミナルは、まだ作らない）
-    expect(xterm.FakeTerminal.all.map((t) => t.written)).toEqual([['A1 の画面']]);
+    // 見ているセッションの、選んでいるタブだけ（ほかのタブ・ほかのセッションのターミナルは、まだ作らない）。
+    // 見せるタブの xterm は、タブを出したあとの useEffect で作るので、タブが出ただけではまだ無いことがある
+    // （React が描いたあとに一度手を離すと、effect は次の番に回る。CI のように遅いと起こる）。中身そのものを待つ
+    await waitFor(() => expect(xterm.FakeTerminal.all.map((t) => t.written)).toEqual([['A1 の画面']]));
     // 作っていない間に届いた出力は、写しのあとに書く
     act(() => api.emit('shell.onData', { id: 'a2', data: '後の出力' }));
     fireEvent.click(screen.getAllByRole('tab')[1]);
