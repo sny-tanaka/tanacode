@@ -51,17 +51,17 @@
     "@xterm/headless": "^6.0.0",
     "diff": "^9.0.0",
     "node-pty": "^1.1.0",
-    "ws": "^8.23.0"
+    "ws": "^8.23.1"
   },
   "devDependencies": {
-    "@babel/parser": "^8.1.2",
-    "@babel/traverse": "^8.1.2",
+    "@babel/parser": "^8.1.3",
+    "@babel/traverse": "^8.1.4",
     "@bcoe/v8-coverage": "^1.0.2",
     "@fontsource/jetbrains-mono": "^5.3.0",
     "@storybook/react-vite": "^10.6.9",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
-    "@types/node": "^24.19.2",
+    "@types/node": "^24.19.4",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
@@ -89,7 +89,7 @@
     "rollup-plugin-license": "^3.7.2",
     "storybook": "^10.6.2",
     "typescript": "^7.0.2",
-    "vite": "^8.3.8",
+    "vite": "^8.4.0",
     "vitest": "^5.0.5"
   },
   "build": {
