@@ -20,8 +20,12 @@ beforeEach(() => {
 afterEach(({ task }) => {
   // ときどき 5 秒の時間切れで落ちる（2026-12-07。手元で再現しなかった）。テストの時間切れでは、どの waitFor で止まったかが
   // エラーに出ないので、落ちたら状態を出して、次に落ちたときに原因を読めるようにする
-  if (task.result?.state === 'fail') console.error(`落ちたときの状態（${task.name}）:\n${app.diagnose()}`);
-  app.dispose();
+  // 記録を出すのに失敗しても、後片付け（HOME を戻す）は必ずする
+  try {
+    if (task.result?.state === 'fail') console.error(`落ちたときの状態（${task.name}）:\n${app.diagnose()}`);
+  } finally {
+    app.dispose();
+  }
 });
 
 // いちばん新しい TUI（止めたら終わるようにする）

@@ -314,6 +314,10 @@ export class ScriptedHost implements PtyHostApi {
 
 export type Attention = { kind: 'menu'; menu: Menu };
 
+// ScriptedApp.diagnose が出す量。LINES: チャット・会話ログ・知らせの、最後から何件か / TEXT_CHARS: チャットの文の字数 /
+// RAW_CHARS: JSON でない行・知らせの中身の字数
+const DIAGNOSE_LIMITS = { LINES: 15, TEXT_CHARS: 30, RAW_CHARS: 80 } as const;
+
 // SessionManager の、アプリが組み立てるときに渡す残りの引数（省けば SessionManager の既定）
 export type ScriptedOptions = {
   remoteControlAvailable?: boolean;
@@ -534,6 +538,7 @@ export class ScriptedApp {
   // waitFor の時間切れはテストの時間切れ（既定 5 秒）と同じなので、テストが時間切れで落ちると、どの waitFor で止まったかがエラーに
   // 出ない。ときどき落ちるテストの原因を、次に落ちたときに読めるように、afterEach で出す（テストの task.result.state が fail のとき）
   diagnose(): string {
+    const { LINES, TEXT_CHARS, RAW_CHARS } = DIAGNOSE_LIMITS;
     const now = Date.now();
     const waits = [...this.waiting].map((w) => `${w.label}（${now - w.since}ms 前から）`);
     const out = [`いまの時刻: ${now}`, `待っていた所: ${waits.join('・') || 'なし'}`];
@@ -543,22 +548,22 @@ export class ScriptedApp {
       out.push(
         `セッション ${id}: ${JSON.stringify({ state: this.manager.stateOf(id), running: s?.running, terminal: s?.terminal, terminalWorking: s?.terminalWorking, attention: s?.attention })}`,
       );
-      const events = this.events(id).slice(-15).map((e) => {
-        const text = 'text' in e && typeof e.text === 'string' ? `「${e.text.slice(0, 30)}」` : '';
+      const events = this.events(id).slice(-LINES).map((e) => {
+        const text = 'text' in e && typeof e.text === 'string' ? `「${e.text.slice(0, TEXT_CHARS)}」` : '';
         return `${e.type}${text}`;
       });
-      out.push(`  チャットの最後の 15 件: ${events.join(' / ')}`);
+      out.push(`  チャットの最後の ${LINES} 件: ${events.join(' / ')}`);
       try {
         const file = this.transcript(id);
-        const lines = readFileSync(file, 'utf8').trim().split('\n').slice(-15);
-        out.push(`  会話ログ（${file}。最後の 15 行。時刻はミリ秒）:`);
+        const lines = readFileSync(file, 'utf8').trim().split('\n').slice(-LINES);
+        out.push(`  会話ログ（${file}。最後の ${LINES} 行。時刻はミリ秒）:`);
         for (const text of lines) {
           try {
             const e = JSON.parse(text) as { type?: string; subtype?: string; timestamp?: string; message?: { content?: unknown } };
             const content = Array.isArray(e.message?.content) ? (e.message.content as { type?: string }[]).map((c) => c.type).join(',') : typeof e.message?.content;
             out.push(`    ${e.type}${e.subtype ? `/${e.subtype}` : ''} ${content ?? ''} ${e.timestamp ? Date.parse(e.timestamp) : '時刻なし'}`);
           } catch {
-            out.push(`    （JSON でない行）${text.slice(0, 80)}`);
+            out.push(`    （JSON でない行）${text.slice(0, RAW_CHARS)}`);
           }
         }
       } catch (error) {
@@ -571,7 +576,15 @@ export class ScriptedApp {
           return 'なし';
         }
       };
+      // 引き継いだ TUI の確認待ちは、ファイルの時刻が引き継いだ pty の起動（startedAt）より後で、Stop のフックより後なら戻す
+      // （SessionManager.adoptedTui）。会話ログの user の行は、ファイルの時刻より後に書かれたものだけを答えとみなす（tuiEntry）
       out.push(`  PermissionRequest のファイルの時刻: ${mtime(this.statusLines.permissionFileFor(id))} / Stop のフックが書いた時刻: ${this.statusLines.stopHookAt(id) ?? 'なし'}`);
+      const started = this.host.hosted.filter((h) => h.tag === id).map((h) => `${h.id}（${h.kind}・startedAt ${h.startedAt}）`);
+      out.push(`  引き継ぐ候補の起動の時刻: ${started.join('・') || 'なし'}`);
+      const attentions = this.attentions.filter((a) => a.id === id).map((a) => JSON.stringify(a.attention).slice(0, RAW_CHARS));
+      out.push(`  確認待ちなどの知らせ（onAttention。${attentions.length} 件）: ${attentions.slice(-LINES).join(' / ') || 'なし'}`);
+      const permissions = this.permissionLog.filter((p) => p.id === id).map((p) => JSON.stringify(p.permission).slice(0, RAW_CHARS));
+      out.push(`  許可の確認の知らせ（onPermission。${permissions.length} 件）: ${permissions.slice(-LINES).join(' / ') || 'なし'}`);
     }
     const ptys = (list: ScriptedPty[]) => list.map((p) => `${p.id}（tag ${p.request.tag}・killed ${p.killed}）`).join('・') || 'なし';
     out.push(`起動した pty: ${ptys(this.host.spawned)} / 引き継いだ pty: ${ptys(this.host.attached)} / 引き継ぐ候補: ${this.host.hosted.length} 件`);
