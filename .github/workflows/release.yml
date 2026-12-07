@@ -23,6 +23,8 @@ permissions:
 jobs:
   mac:
     runs-on: macos-latest
+    # ふだんは 20〜30 分で終わる。キーチェーンの確認などで待ち続けても、6 時間（既定）まで黙って止まらないように上限を付ける
+    timeout-minutes: 90
     # 署名の証明書は、リポジトリではなく環境 release の Secrets に置く。環境は、develop のブランチと v* のタグからの実行だけを許す
     # （ほかのブランチに置いたワークフローからは、読めない）
     environment: release
@@ -93,7 +95,9 @@ jobs:
           security create-keychain -p "$keychain_password" "$keychain"
           security set-keychain-settings -lut 21600 "$keychain"
           security unlock-keychain -p "$keychain_password" "$keychain"
-          security import "$RUNNER_TEMP/signing.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          # 秘密鍵を使ってよい道具を並べる。アプリは codesign、pkg は productbuild（と productsign）で署名する。
+          # 並べていない道具が鍵を使うと、macOS が確認のダイアログを出し、画面の無いランナーではそのまま止まる（v3.3.0 の 1 回目で、pkg を作る所で 6 時間止まった）
+          security import "$RUNNER_TEMP/signing.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/productbuild -T /usr/bin/productsign
           security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           curl -fsSL https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$RUNNER_TEMP/DeveloperIDG2CA.cer"
