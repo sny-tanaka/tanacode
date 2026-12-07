@@ -370,6 +370,65 @@ describe('QuestionCard', () => {
       expect(popup()).toBeNull();
     });
 
+    // 直す前: 動きの途中は置き直さず、終わる（transitionend）まで選択肢から数 px ずれたまま残った（E2E の chat-scroll がときどき落ちた）。
+    // 動きの途中も描くたびに置き直す。ただし、カードの枠の終わらないグラデーションの動き（位置を動かさない）では追いかけ続けない。
+    // jsdom には getAnimations・描く回が無いので、差し替えて確かめる
+    it('カードの位置を動かす動きの間は、描くたびにポップアップを置き直し、動きが終われば止める。位置を動かさない終わらない動きでは追いかけない', () => {
+      const moved = sized();
+      moved.dy = 4;
+      const border = { playState: 'running', effect: { getKeyframes: () => [{ backgroundPosition: '0 0' }] } };
+      const rise = { playState: 'running', effect: { getKeyframes: () => [{ transform: 'translateY(4px)' }, { transform: 'none' }] } };
+      // 位置を動かすが、もう動いていない（終わって残っている・止めてある）動き
+      const finished = { ...rise, playState: 'finished' };
+      const paused = { ...rise, playState: 'paused' };
+      let animations: unknown[] = [border, rise];
+      Object.defineProperty(Element.prototype, 'getAnimations', {
+        configurable: true,
+        value(this: Element) {
+          return this.classList.contains('menu-card') ? animations : [];
+        },
+      });
+      const frames: FrameRequestCallback[] = [];
+      let ids = 0;
+      vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+        frames.push(callback);
+        return ++ids;
+      });
+      const cancel = vi.spyOn(window, 'cancelAnimationFrame');
+      const next = () => act(() => frames.shift()!(0));
+      try {
+        render(<QuestionCard sessionId="s1" question={pending(layout)} />);
+        fireEvent.mouseEnter(option('横'));
+        expect(popup()!.style.top).toBe('214px');
+        expect(frames).toHaveLength(1);
+        // 動きの途中: 描く回ごとに、カードの今の位置に置き直す
+        moved.dy = 2;
+        next();
+        expect(popup()!.style.top).toBe('212px');
+        expect(frames).toHaveLength(1);
+        // 上がりきった: 置き直して、そこで止める（枠の終わらない動き・位置を動かすが動いていない動きは、残っていても追いかけない）
+        moved.dy = 0;
+        animations = [border, finished, paused];
+        next();
+        expect(popup()!.style.top).toBe('210px');
+        expect(frames).toHaveLength(0);
+        // ポップアップを出したあとに、カードが動き始めた（transitionrun）: 置き直して、また追いかける
+        moved.dy = 3;
+        animations = [border, rise];
+        act(() => {
+          card().dispatchEvent(new Event('transitionrun'));
+        });
+        expect(popup()!.style.top).toBe('213px');
+        expect(frames).toHaveLength(1);
+        // 動きの途中でポップアップを閉じたら、頼んだ描く回を取り消す
+        fireEvent.mouseLeave(card());
+        expect(popup()).toBeNull();
+        expect(cancel).toHaveBeenLastCalledWith(3);
+      } finally {
+        delete (Element.prototype as { getAnimations?: unknown }).getAnimations;
+      }
+    });
+
     // 右に出したときは、右へ動かすのがポップアップの向き。真横に動かせばほかの選択肢をまたがないが、高いポップアップの下のほうへ
     // 斜めに動かすと、下の選択肢をまたぐ
     it('右に出したときは、右へ動かしている間は、乗った選択肢のプレビューに切り替えず、止まってから切り替える。右へ動かしていなければ、すぐ切り替える', () => {
