@@ -37,7 +37,8 @@ disable-model-invocation: true
   - 点検（5）で、期待と違うものが見つかったとき（公開はしません）
   - 失敗の原因が 4 の表の中になく、どうするか決められないとき
   - タグの削除・下書きの削除など、取り消しにくい操作（7）
-- Apple の署名・公証は無し（自己署名の証明書で署名します。証明書は環境 release の Secrets に置いてあり、無いとワークフローが止まります）。利用者には README の手順で開いてもらいます。
+- アプリと pkg は Apple の Developer ID で署名し、公証して staple します（v3.3.0 から）。証明書と公証の API キーは環境 release の Secrets に置いてあり、無いとワークフローが止まります。仕組みは CONTRIBUTING.md の「署名」。
+- `release.yml` の `npm run release` は、ふだん 10 分ほど（公証の待ちを含む）。ジョブの上限は 90 分。
 
 ## 1. 準備
 
@@ -253,7 +254,10 @@ disable-model-invocation: true
    | 画面側のビルドで `JavaScript heap out of memory` | Node のメモリ不足。手元のビルドは約 4GB 使い、ランナーの既定の上限（約 2GB）では止まります。v0.1.2 のときに起き、`release.yml` の `npm run release` に `NODE_OPTIONS: --max-old-space-size=6144` を付けました。消えていないか確かめ、足りなければ上限を上げる直しを PR で入れ、7 の手順で作り直し |
    | 「バージョンを確かめる」で止まる | タグと `package.json` の `version` のずれ。タグを付けたコミットの取り違えか、バージョンを上げる PR がまだマージされていないかのどちらか。7 の手順でタグを付け直し |
    | 「翻訳の補助プログラムを作れませんでした」、または「翻訳の補助プログラムを確かめる」で止まる | チャットの翻訳の補助プログラム（Swift）を作れなかったか、アプリに入らなかった。ランナーの `swiftc`（Xcode）か `native/translate/main.swift` のコンパイルエラーをログで確かめ、直しを PR で入れ、7 の手順で作り直し |
-   | `npm ci` やダウンロードの一時的な失敗 | コードを変えずに `gh run rerun <run の id> --failed` で再実行 |
+   | 「署名の証明書と公証のキーを取り込む」で止まる | 環境 release の Secrets（`MACOS_SIGNING_P12_BASE64`・`MACOS_SIGNING_P12_PASSWORD`・`APPLE_API_KEY_BASE64`・`APPLE_API_KEY_ID`・`APPLE_API_ISSUER`）が無いか、p12 に Developer ID Application と Developer ID Installer の両方が入っていない。ログの `::error::` をユーザーに見せ、Secrets を入れ直してもらってから、7 の手順で作り直し |
+| `npm run release` が何も出さずに長く止まる（ジョブの上限 90 分で打ち切られる） | 秘密鍵を使う道具が、キーチェーンの確認のダイアログで待っている。v3.3.0 の 1 回目で、`security import` の `-T` に `productbuild` が無く、pkg を作る所で止まった（#540）。ログの最後の行で、どの道具の所かを見て、`release.yml` の `-T` に足す直しを PR で入れ、7 の手順で作り直し |
+| 「公証されていません」「Gatekeeper が通しません」で止まる | 公証が通っていない。ログの `notarization` の行と、Apple の返した理由（`notarytool log`）を見ます。Hardened Runtime や entitlements の不足なら、直しを PR で入れ、7 の手順で作り直し |
+| `npm ci` やダウンロードの一時的な失敗 | コードを変えずに `gh run rerun <run の id> --failed` で再実行 |
    | 「Releases の下書きを作る」で GitHub の 5xx | 返事がエラーでも、GitHub 側では下書きができていることがあり、すぐには一覧に出ません。このステップは、作り直す前に残った下書きを消し、もう一度作ります。それでも止まったときは、コードを変えずに `gh run rerun <run の id> --failed` で再実行（再実行でも、作る前に残りを消します）。あとから残りが出てきても、5 のスクリプトが添付で見分けます |
    | そのほか | ログの要点をユーザーに伝えて、どうするか AskUserQuestion で確かめます |
 
@@ -360,7 +364,7 @@ disable-model-invocation: true
 
 ## 補足
 
-- 配布物を手元で作るなら `npm run release`。`release/` に Apple Silicon 用と Intel 用の zip と pkg を作ります（自己署名の証明書で署名。キーチェーンに無いと止まります）。使っている `dist/` と `/Applications` には触れません。翻訳の補助プログラムを作るので、`swiftc`（Xcode Command Line Tools）が要ります（無いと止まる）。
+- 配布物を手元で作るなら `npm run release`。`release/` に Apple Silicon 用と Intel 用の zip と pkg を作ります（Developer ID Application・Developer ID Installer の証明書と、公証の API キーの環境変数 `APPLE_API_KEY`・`APPLE_API_KEY_ID`・`APPLE_API_ISSUER` が要ります。無いと止まります）。使っている `dist/` と `/Applications` には触れません。翻訳の補助プログラムを作るので、`swiftc`（Xcode Command Line Tools）が要ります（無いと止まる）。
 - パッケージ版は本物の userData と Remote Control 付きで動くので、手元で作ったものを試しに起動しないでください。
 
 ## 最後の報告
