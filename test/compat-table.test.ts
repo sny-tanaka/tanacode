@@ -27,6 +27,17 @@ describe('scripts/compat-table.mjs', () => {
     const transcript = Array.isArray(kinds) ? Object.fromEntries(kinds.map((k) => [k, ['type']])) : kinds;
     writeFileSync(join(d, 'inventory.json'), JSON.stringify({ transcript, stream: Object.fromEntries(stream.map((k) => [k, ['type']])) }));
   };
+  // 公開済みのアプリ（タグ v<app>）のソース: 読む会話ログのフィールド（test/transcript-used-fields.ts の USED_FIELDS）だけを持つ git のリポジトリにする
+  const publish = (app: string, used: Record<string, string[]>) => {
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args], { cwd: dir, stdio: 'pipe' });
+    mkdirSync(join(dir, 'test'), { recursive: true });
+    // 実物と同じく、型だけの import と型の注釈がある（Node の型の除去で読む）
+    writeFileSync(join(dir, 'test', 'transcript-used-fields.ts'), `import type { Inventory } from './transcript-inventory';\nexport const USED_FIELDS: Record<string, string[]> = ${JSON.stringify(used)};\nexport function missing(inventory: Inventory): string[] { return Object.keys(inventory); }\n`);
+    git('init', '-q');
+    git('add', 'test/transcript-used-fields.ts');
+    git('commit', '-q', '-m', 'published');
+    git('tag', `v${app}`);
+  };
   const update = (version: string) =>
     execFileSync(process.execPath, ['--input-type=module', '-e', `import { updateCompatTable } from ${JSON.stringify(pathToFileURL(SCRIPT).href)}; updateCompatTable(${JSON.stringify(version)});`], { cwd: dir, stdio: 'pipe' });
   const table = () => readFileSync(join(dir, 'compat.json'), 'utf8');
@@ -45,7 +56,7 @@ describe('scripts/compat-table.mjs', () => {
     expect(parseCompatTable(JSON.parse(table()))).not.toBeNull();
   });
 
-  it('目録から消えたものがあれば、いまのアプリの行は据え置き、次にリリースするバージョンから上げる。そのあと差の無いバージョンは、次の行だけを上げる', () => {
+  it('目録から消えたものがあり、公開済みのアプリのタグが読めなければ（何を読むか分からない）、いまのアプリの行は据え置き、次にリリースするバージョンから上げる。そのあと差の無いバージョンは、次の行だけを上げる', () => {
     setup('2.2.3', [
       { app: '>=2.1.0 <2.2.0', claudeCode: '2.1.290' },
       { app: '>=2.2.0', claudeCode: '2.1.305' },
@@ -77,6 +88,65 @@ describe('scripts/compat-table.mjs', () => {
     update('2.1.306');
     expect(rows()).toEqual([{ app: '>=2.2.0', claudeCode: '2.1.306' }]);
     expect(current()).toBe('2.1.306');
+  });
+
+  it('目録から消えたものを、公開済みのアプリが読んでいなければ、いまのアプリの行も上げる（壊れないので、リリースを待たない）', () => {
+    setup('2.2.3', [{ app: '>=2.2.0', claudeCode: '2.1.305' }]);
+    publish('2.2.3', { user: ['type', 'uuid'] });
+    inventory('2.1.305', { user: ['type', 'uuid'], 'system/old': ['type'], 'attachment/hook_non_blocking_error': ['attachment.type', 'slug'] });
+    inventory('2.1.306', { user: ['type', 'uuid'], 'attachment/hook_non_blocking_error': ['attachment.type'] });
+    update('2.1.306');
+    expect(rows()).toEqual([{ app: '>=2.2.0', claudeCode: '2.1.306' }]);
+    expect(current()).toBe('2.1.306');
+  });
+
+  it('公開済みのアプリが読むフィールドが消えたら、いまのアプリの行は据え置き、次にリリースするバージョンで行を分ける', () => {
+    setup('2.2.3', [{ app: '>=2.2.0', claudeCode: '2.1.305' }]);
+    publish('2.2.3', { user: ['type', 'uuid'] });
+    inventory('2.1.305', { user: ['type', 'uuid'] });
+    inventory('2.1.306', { user: ['type'] });
+    update('2.1.306');
+    expect(rows()).toEqual([
+      { app: '>=2.2.0 <2.2.4', claudeCode: '2.1.305' },
+      { app: '>=2.2.4', claudeCode: '2.1.306' },
+    ]);
+    expect(current()).toBe('2.1.305');
+  });
+
+  it('公開済みのアプリが読む種類が、目録から消えたときも据え置く', () => {
+    setup('2.2.3', [{ app: '>=2.2.0', claudeCode: '2.1.305' }]);
+    publish('2.2.3', { 'system/api_error': ['subtype'] });
+    inventory('2.1.305', ['user', 'system/api_error']);
+    inventory('2.1.306', ['user']);
+    update('2.1.306');
+    expect(rows()).toEqual([
+      { app: '>=2.2.0 <2.2.4', claudeCode: '2.1.305' },
+      { app: '>=2.2.4', claudeCode: '2.1.306' },
+    ]);
+  });
+
+  it('stream-json から消えたものは、読むフィールドの一覧が無いので、読んでいるか分からず据え置く', () => {
+    setup('2.2.3', [{ app: '>=2.2.0', claudeCode: '2.1.305' }]);
+    publish('2.2.3', { user: ['type'] });
+    inventory('2.1.305', ['user'], ['system/init', 'system/old']);
+    inventory('2.1.306', ['user'], ['system/init']);
+    update('2.1.306');
+    expect(rows()).toEqual([
+      { app: '>=2.2.0 <2.2.4', claudeCode: '2.1.305' },
+      { app: '>=2.2.4', claudeCode: '2.1.306' },
+    ]);
+  });
+
+  it('目録から消えたものがあっても、公開済みのアプリが知らない種類が増えていれば、いまのアプリの行は据え置く', () => {
+    setup('2.2.3', [{ app: '>=2.2.0', claudeCode: '2.1.305' }]);
+    publish('2.2.3', { user: ['type'] });
+    inventory('2.1.305', { user: ['type'], 'system/old': ['type'] });
+    inventory('2.1.306', { user: ['type'], 'api-request-route': ['type'] });
+    update('2.1.306');
+    expect(rows()).toEqual([
+      { app: '>=2.2.0 <2.2.4', claudeCode: '2.1.305' },
+      { app: '>=2.2.4', claudeCode: '2.1.306' },
+    ]);
   });
 
   it('増えた種類が、その行のバージョン以下のどれかの目録に出ていれば（公開済みのアプリが知っている）、いまのアプリの行も上げる', () => {
