@@ -2,12 +2,13 @@
 // GitHub の定期の実行は数時間遅れるので、その代わり。仕組みと置き方は CONTRIBUTING.md の「Claude Code との互換性の確かめ方」
 // - 送ったことがあるかは、claude-code-check の手動の実行の名前（run-name に入れたバージョン）で調べる。Worker には何も覚えさせない
 //   （確認が失敗して Issue が立っていても、同じバージョンでは送り直さない。手で動かした実行も、送ったものとして数える）
-// - 古いバージョンに戻ったとき（npm の latest が下がったとき）も送る。確かめたあと、動作確認済のバージョンを下げることはない（scripts/update-verified-version.mjs）
+// - 見るのは、ネイティブ版の配布の latest（公式のインストーラーと claude update が従うもの）。npm の latest タグは、新しいバージョンが npm に公開されても動かないことがある（2.1.337 のまま 2.1.341 まで止まった）ので見ない
+// - 古いバージョンに戻ったとき（latest が下がったとき）も送る。確かめたあと、動作確認済のバージョンを下げることはない（scripts/update-verified-version.mjs）
 
 const REPO = 'sny-tanaka/tanacode';
 const WORKFLOW = 'claude-code-check.yml';
 const BRANCH = 'develop';
-const PACKAGE_LATEST = 'https://registry.npmjs.org/@anthropic-ai/claude-code/latest';
+const RELEASES_LATEST = 'https://downloads.claude.ai/claude-code-releases/latest';
 
 export default {
   async scheduled(_controller, env) {
@@ -53,10 +54,10 @@ export async function watch(env, fetchFn) {
 
 /** @param {typeof fetch} fetchFn */
 async function latestVersion(fetchFn) {
-  // 全バージョンの一覧（数 MB）ではなく、最新の 1 つだけ（数 KB）を読む。無料プランの CPU 時間（1 回 10 ms）に収めるため
-  const res = await fetchFn(PACKAGE_LATEST, { headers: { accept: 'application/json' } });
+  // バージョンだけが書かれた短い文字列（例: 2.1.341）
+  const res = await fetchFn(RELEASES_LATEST);
   if (!res.ok) throw new Error(`Failed to read the latest Claude Code: ${res.status}`);
-  const { version } = await res.json();
-  if (!/^\d+\.\d+\.\d+$/.test(version ?? '')) throw new Error(`Unexpected version: ${version}`);
+  const version = (await res.text()).trim();
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`Unexpected version: ${version}`);
   return version;
 }
