@@ -51,7 +51,9 @@ describe(`Claude Code ${version} のターミナルモード`, () => {
     expect(run.manager.stateOf(run.sessionId!)).toBe('terminal');
     const args = run.tuiArgs.at(-1)!;
     expect(args[args.indexOf('--resume') + 1]).toBe(run.claudeSessionId);
-    await run.waitUntil('TUI の statusLine', () => (run.statusLine?.updatedAt ?? 0) >= from, 30_000);
+    // statusLine が届いたかは、TUI の statusLine のコマンドが書くファイルで見る（run.statusLine は、チャットの間に stream-json の行から作った更新
+    // （updateStatus）でも新しくなる。それで先に進むと、TUI が書く前にチャットへ戻って、控え（statusline.json）が取れないことがある）
+    await run.waitUntil('TUI の statusLine', () => run.statusLineText() !== null && (run.statusLine?.updatedAt ?? 0) >= from, 30_000);
     expect(run.manager.stateOf(run.sessionId!)).toBe('terminal');
   });
 
