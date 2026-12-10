@@ -1,4 +1,4 @@
-# Claude Code との互換性の毎日の確認。その日の最新の Claude Code を、モックの API で動かし（API キーは使わず、料金もかからない）、
+# Claude Code との互換性の毎日の確認。その日の最新（ネイティブ版の配布の latest）の Claude Code を、モックの API で動かし（API キーは使わず、料金もかからない）、
 # チャット（stream-json）・ターミナルモードとの切り替え・会話ログ・statusLine・フックを、アプリと同じ部品で確かめる（npm run test:cli）。手動の実行では、確かめるバージョンを指定できる。
 # PR では、動作確認済のバージョン（src/shared/claude-code.ts）での同じ確認を、ci.yml の cli のジョブで流す
 # （新しい Claude Code が出ても、関係のない PR が落ちないように。新しいバージョンへの追従は、毎日の確認と、それが作る PR で行う）
@@ -56,7 +56,7 @@ jobs:
         run: |
           run=true
           if [ "$EVENT" = schedule ]; then
-            latest=$(npm view @anthropic-ai/claude-code version 2> /dev/null || true)
+            latest=$(curl -fsS https://downloads.claude.ai/claude-code-releases/latest 2> /dev/null | grep -xE '[0-9]+\.[0-9]+\.[0-9]+' || true)
             verified=$(sed -nE "s/^export const VERIFIED_CLAUDE_CODE_VERSION = '([0-9]+\.[0-9]+\.[0-9]+)';$/\1/p" src/shared/claude-code.ts)
             echo "最新: ${latest:-（調べられない）} / 動作確認済: $verified"
             if [ -n "$latest" ] && [ "$latest" = "$verified" ] && [ -n "$(git ls-files "test/fixtures/claude-code/$latest/inventory.json")" ]; then
@@ -91,7 +91,9 @@ jobs:
         env:
           INPUT_VERSION: ${{ inputs.version }}
         run: |
-          VERSION="${INPUT_VERSION:-latest}"
+          # 指定が無ければ、ネイティブ版の配布の latest（npm の latest タグは、新しいバージョンが出ても動かないことがある）。調べられなければ npm の latest
+          VERSION="${INPUT_VERSION:-$(curl -fsS https://downloads.claude.ai/claude-code-releases/latest 2> /dev/null | grep -xE '[0-9]+\.[0-9]+\.[0-9]+' || true)}"
+          VERSION="${VERSION:-latest}"
           echo "確かめる Claude Code: $VERSION"
           npm install --no-save --prefix "$RUNNER_TEMP/claude" "@anthropic-ai/claude-code@$VERSION"
           bin="$RUNNER_TEMP/claude/node_modules/.bin/claude"
