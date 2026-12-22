@@ -15,7 +15,8 @@ const MAX_RESULT = 3000;
 // 報告は知らせで届けた・auto モードの警告付きで届けた・まだ報告していない（自分の裏の作業を待っている）・報告せずに終わった）。結果にはしない
 const HANDBACK_PLACEHOLDER = /^(?:This agent's report was delivered to you as a message from "|This agent has not reported yet: |The subagent ended without delivering a report through SubagentHandback)/;
 
-type Tracked = { run: SubagentRun; subagentsDir: string; offset: number };
+// counted: ツールの回数を、完了の知らせ（結果か通知の使用量）でもらった。会話ログからはもう数えない
+type Tracked = { run: SubagentRun; subagentsDir: string; offset: number; counted?: boolean };
 
 // Agent ツールで起動したサブエージェントを追跡する。
 // <セッション>/subagents/agent-<id>.meta.json に起動元の toolUseId が書かれるので、それで会話ログを見つけて読む
@@ -137,7 +138,10 @@ export class SubagentTracker {
       if (fromHistory) run.state = 'stopped';
     } else {
       run.state = isError || r.status === 'failed' ? 'failed' : 'done';
-      if (typeof r.totalToolUseCount === 'number') run.toolCalls = r.totalToolUseCount;
+      if (typeof r.totalToolUseCount === 'number') {
+        run.toolCalls = r.totalToolUseCount;
+        t.counted = true;
+      }
       if (typeof r.totalDurationMs === 'number') run.durationMs = r.totalDurationMs;
       if (typeof r.totalTokens === 'number') run.tokens = r.totalTokens;
     }
@@ -149,6 +153,7 @@ export class SubagentTracker {
   notified(toolUseId: string, status: string, result: string | null, usage: TaskUsage | null = null): void {
     const t = this.runs.get(toolUseId);
     if (!t) return;
+    if (usage?.toolUses != null) t.counted = true;
     // 同じ通知は数値の付かない形（キュー）で先に届くことがある。終わったあとに届いた数値は埋める
     if (t.run.state !== 'running' && t.run.state !== 'stopped') {
       if (!usage) return;
@@ -271,7 +276,8 @@ export class SubagentTracker {
         recent = [...recent, { name: block.name, target: toolTarget(block.input ?? {}, this.cwd) }].slice(-RECENT_TOOLS);
       }
     }
-    t.run = { ...t.run, toolCalls, recent };
+    // 読んでいる間に完了の知らせで回数をもらっていたら、読んだ分は足さない（もらった回数に、もう入っている）
+    t.run = { ...t.run, toolCalls: t.counted ? t.run.toolCalls : toolCalls, recent };
     return true;
   }
 }
