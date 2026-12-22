@@ -79,7 +79,13 @@ describe.each([
   };
 
   beforeAll(async () => {
-    app = await E2EApp.launch({ trusted: true });
+    // 1 つめのコマンドは、[ や ; を使うので、auto モードの判定にかかる（2.1.347 から。それまでは、読むだけのコマンドとして判定なしで動いた）。
+    // サーバー側の判定は、モックの API では返せないので、手元の判定を使わせて（test/cli/progress.test.ts と同じ）、害が無いと答える
+    app = await E2EApp.launch({ trusted: true, env: { CLAUDE_CODE_AUTO_MODE_SERVER: '0' } });
+    app.api.plainReplies = [
+      { match: 'Respond with <severity>N</severity>', text: '<severity>0' },
+      { match: 'then respond with <severity>N</severity>', text: '<severity>0</severity>' },
+    ];
     app.api.intercept = respond;
   });
 

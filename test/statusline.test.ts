@@ -35,17 +35,19 @@ const permissionJson = JSON.stringify({ hook_event_name: 'PermissionRequest', to
 
 describe('parseStatusLine', () => {
   it('控えの statusLine から、モデル・エフォート・バージョン・コンテキスト・料金・会話ログを読む', () => {
-    // 料金は、控えを取った実行ごとに違う（バージョンを上げると変わる）ので、控えの値を読む
-    const cost = JSON.parse(statusJson).cost.total_cost_usd;
+    // 料金は控えを取った実行ごとに、モデルは Claude Code の既定（2.1.354 で Opus 5.6 に変わった）で違うので、控えの値を読む
+    const raw = JSON.parse(statusJson);
+    const cost = raw.cost.total_cost_usd;
     expect(cost).toBeGreaterThan(0);
+    expect(raw.model).toEqual({ id: expect.stringMatching(/^claude-/), display_name: expect.stringMatching(/\d/) });
     expect(parseStatusLine(statusJson, 123)).toEqual({
-      model: { id: 'claude-opus-5-5', name: 'Opus 5.5' },
+      model: { id: raw.model.id, name: raw.model.display_name },
       effort: 'medium',
       version: VERIFIED_CLAUDE_CODE_VERSION,
       context: { size: 1_000_000, usedPercent: 0, tokens: 100 },
       rateLimits: null,
       costUsd: cost,
-      transcriptPath: JSON.parse(statusJson).transcript_path,
+      transcriptPath: raw.transcript_path,
       updatedAt: 123,
     });
   });
@@ -322,7 +324,7 @@ describe('StatusLineWatcher', () => {
     writeFileSync(watcher!.fileFor('s1'), '{"version":"0.0.1"}');
     writeFileSync(watcher!.fileFor('s1'), statusJson);
     await expect.poll(() => infos.length).toBe(1);
-    expect(infos[0]).toMatchObject({ sessionId: 's1', info: { version: VERIFIED_CLAUDE_CODE_VERSION, model: { id: 'claude-opus-5-5' } } });
+    expect(infos[0]).toMatchObject({ sessionId: 's1', info: { version: VERIFIED_CLAUDE_CODE_VERSION, model: { id: JSON.parse(statusJson).model.id } } });
     expect(infos[0].info.updatedAt).toBeGreaterThan(Date.now() - 5000);
     // 関係の無いファイル（.json でないもの）は読まない
     writeFileSync(join(dir, 'notes.txt'), 'x');
