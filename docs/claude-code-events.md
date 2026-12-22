@@ -171,6 +171,8 @@ stream-json には出ません。Claude Code は、会話の処理が作った s
 
 会話ログの `api-request-route`（2.1.337 から）は、API の呼び出しの経路の控えです（`{"type":"api-request-route","provider":"customEndpoint","credential":"key","sessionId":"…"}`。provider は呼び先の種類、credential は認証の種類（`login`・`key`・`token`・`cloud`・`gateway`・`none`。ほかは `other`）。呼び出しのたびに書かれる）。会話の中身ではないので、意図して捨てる行（`IGNORED_TYPES`）に入れています。
 
+会話ログの `call-started`（2.1.349 から）は、ツールの実行を始めた印です（`{"type":"call-started","sessionId":"…","timestamp":"…","toolUseId":"toolu_…","name":"Bash","input":{…},"promptUuid":"…","lastRowUuid":"…"}`。`uuid` は無い）。許可が済んで動かす直前に、ほかの行を待たずに書くので、同じ呼び出しの `assistant` の行より（会話の最初の呼び出しでは `user` の行よりも）先に並ぶことがあります。書くのは、ファイルを作るコマンドや `Write` のように、もう一度動かすと困るかもしれない呼び出しで、`echo` のような読むだけのコマンドと `AskUserQuestion` では書きませんでした（2.1.355 で実測）。途中で落ちた会話を `--resume` したときに、もう始めた呼び出しかを見分けるためのものと見られます（出力からの推測）。同じ呼び出しは `assistant` の行の `tool_use` に、結果は `tool_result` に出て、途中で落ちたときも、開き直すと「outcome is unknown」のエラーの `tool_result` が書かれます（2.1.355 で、Bash の途中に SIGKILL で落として実測）。チャットのカードはそれで足りるので、意図して捨てる行（`IGNORED_TYPES`）に入れています。
+
 会話ログの `data-flow-records`・`data-flow-incomplete`・`derived-from`（2.1.332 の本体にある）は、会話の中のデータの流れの控えと、どのセッションから派生したかの控えです。Claude Code が会話を開き直すときに使うもので、会話の中身ではないので、意図して捨てる行（`IGNORED_TYPES`）に入れています（入れないと、チャットに「未知のイベント」として出る）。
 
 会話ログの attachment の `structured_output`（`data`・`toolUseID`）は、ワークフローのエージェントが、決めた形（スキーマ）で返した結果の控えです。ワークフローのエージェントの会話ログ（`subagents/workflows/<実行の ID>/agent-<ID>.jsonl`）にだけあります。`data` は、`toolUseID` の `StructuredOutput` の呼び出しの `input` と同じで、ワークフローの `journal.jsonl` の、そのエージェントの `result` とも同じです（2.1.296〜2.1.303 の手元の会話ログの 822 行で実測）。チャットでは呼び出しのカードの入力に、タスクの画面ではエージェントの「結果」に同じ中身が出ているので、意図して捨てます（`IGNORED_ATTACHMENTS`）。

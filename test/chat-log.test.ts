@@ -140,6 +140,20 @@ describe('会話ログを読む', () => {
     expect(events.filter((e) => e.type === 'unknown-event')).toMatchObject([{ name: 'brand-new', id: 'unknown:n1' }]);
   });
 
+  it('readChatLog: ツールの実行を始めた印（call-started。2.1.349 から）は、発言や応答の行より先に書かれても出さず、呼び出しと結果のカードは 1 つずつ', async () => {
+    const input = { command: 'mkdir checked', description: '確認のフォルダを作る' };
+    const file = write(
+      'd2.jsonl',
+      // 本物の行の形（2.1.355）。会話の最初の呼び出しでは、発言の行より先に並ぶ。uuid は無い
+      { type: 'call-started', sessionId: 's1', timestamp: '2026-12-22T00:00:01.000Z', toolUseId: 'toolu_1', name: 'Bash', input, promptUuid: 'u1', lastRowUuid: 'u1' },
+      user('u1', null, 'はじめ'),
+      { type: 'assistant', uuid: 'a1', parentUuid: 'u1', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input }] } },
+      { type: 'user', uuid: 'r1', parentUuid: 'a1', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'できました' }] } },
+    );
+    const events = await readChatLog(file, CWD);
+    expect(events.map((e) => e.type)).toEqual(['user', 'tool-use', 'tool-result', 'turn-end']);
+  });
+
   it('readChatLog: 何度も書き直された同じつながり・同じ PR の行は、変わったときだけイベントにする', async () => {
     const bridge = (bridgeSessionId: string, lastSequenceNum: number) => ({ type: 'bridge-session', bridgeSessionId, lastSequenceNum });
     const pr = { type: 'pr-link', prNumber: 7, prUrl: 'https://github.com/o/r/pull/7', prRepository: 'o/r' };
