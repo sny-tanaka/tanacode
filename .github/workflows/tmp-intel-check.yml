@@ -1,4 +1,4 @@
-# Intel の Mac のランナーで、window.confirm を出すテストが止まる理由の調べ（調べ終えたら、このブランチごと消す）
+# Intel の Mac のランナーで、確認ダイアログが止まる理由の調べ（調べ終えたら、このブランチごと消す）
 name: tmp-intel-check
 on:
   push:
@@ -8,7 +8,7 @@ permissions:
 jobs:
   diag:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -19,20 +19,6 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - run: tmp-diag/mini1.sh
       - run: npm ci
-      - name: 最小の Electron で試す
-        run: node tmp-diag/mini.cjs
-      - run: npx electron-vite build
-        env:
-          NODE_OPTIONS: --max-old-space-size=8192
-      - run: |
-          VERSION=$(sed -nE "s/^export const VERIFIED_CLAUDE_CODE_VERSION = '([0-9]+\.[0-9]+\.[0-9]+)';$/\1/p" src/shared/claude-code.ts)
-          npm install --no-save --prefix "$RUNNER_TEMP/claude" "@anthropic-ai/claude-code@$VERSION"
-          echo "TANACODE_CLAUDE_BIN=$RUNNER_TEMP/claude/node_modules/.bin/claude" >> "$GITHUB_ENV"
-      - name: 開発中の形のアプリで試す
-        run: npx vitest run --config vitest.e2e.config.ts test/e2e/restart-queue.test.ts test/e2e/restart.test.ts || true
-      - run: node scripts/build-translate-helper.mjs --require && node scripts/electron-builder.mjs --mac --publish never
-      - name: できた .app で試す
-        run: |
-          app=$(ls -d dist/mac*/tanacode.app)
-          TANACODE_E2E_APP="$PWD/$app/Contents/MacOS/tanacode" npx vitest run --config vitest.e2e.config.ts test/e2e/restart-queue.test.ts test/e2e/restart.test.ts || true
+      - run: node tmp-diag/mini.cjs

@@ -1,7 +1,7 @@
 const { _electron } = require('playwright');
 const { execFileSync } = require('node:child_process');
 (async () => {
-  for (const mode of ['shown', 'hidden']) for (let i = 0; i < 3; i++) {
+  for (const mode of ['shown', 'hidden']) for (let i = 0; i < 1; i++) {
     const a = await _electron.launch({ args: [__dirname + '/main.cjs'], env: { ...process.env, MODE: mode } });
     const p = await a.firstWindow();
     const t = Date.now(); const log = [];
