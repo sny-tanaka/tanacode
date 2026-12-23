@@ -152,7 +152,9 @@ describe(`Claude Code ${version} の worktree のセッション（大きなモ�
       files[`packages/${name}/package.json`] = '{}';
       files[`packages/${name}/node_modules/x/index.js`] = '';
     }
-    for (let i = 0; i < 40_000; i++) files[`src/d${i % 400}/f${i}.txt`] = `${i}\n`;
+    // 中身は同じにする。git add が書く .git/objects のファイルが 1 つで済み、下ごしらえが短くなる（中身がばらばらだと、4 万のファイルを
+    // もう 1 度書くことになり、ファイルを作るのが遅い CI の台で時間切れになった）。worktree に書き出すファイルの数は変わらない
+    for (let i = 0; i < 40_000; i++) files[`src/d${i % 400}/f${i}.txt`] = 'x\n';
     const api = new MockApi();
     const run = new ClaudeRun(await api.start(), { git: true, trusted: true, files });
     try {
