@@ -11,6 +11,9 @@ const config: StorybookConfig = {
   framework: { name: '@storybook/react-vite', options: {} },
   // 使い方の情報を Storybook に送らない
   core: { disableTelemetry: true },
+  // 部品の props（Controls の欄）は、ビルドのときに react-docgen で読む。Storybook 11 の既定（docgenServer）は TypeScript のコンパイラーの API で読むが、
+  // TypeScript 7 には API が無く、props が 1 つも出ない。react-docgen で読むのは非推奨で、Storybook 12 で無くなる（ビルドのたびに、その知らせが出る）
+  features: { docgenServer: false },
   // アプリ（electron.vite.config.ts）と同じく、@shared の別名・React のプラグイン・バージョンの埋め込みを使う
   viteFinal: async (vite) => ({
     ...vite,

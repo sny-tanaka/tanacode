@@ -2,10 +2,10 @@
 # 同じものは 1 回だけ流す。アプリの JS は 1 回だけ作り、E2E を流す台に配る。
 # - unit: 型チェックと単体テスト（カバレッジも測る）。OS に依らないので ubuntu
 # - storybook: Storybook のビルド（画面の部品のストーリーが壊れていないか）。ubuntu
-# - cli: 本物の claude（動作確認済のバージョン）での確認（カバレッジも測る）。アプリと同じ macOS
+# - cli: 本物の claude（動作確認済のバージョン）での確認（カバレッジも測る）。アプリと同じ macOS（Intel）
 # - build: アプリの JS（electron-vite build。ソースマップ付き）。OS に依らないので、メモリとコアの多い ubuntu で 1 回だけ作り、out/ を app に渡す
 # - app: build の out/ から、配布と同じ手順で .app を作り（翻訳の補助プログラム・electron-builder。署名は ad-hoc）、
-#        できた .app を起動して、画面の操作から Claude Code・MCP・ターミナルまでを通しで確かめる（E2E。カバレッジも測る）。macOS。
+#        できた .app を起動して、画面の操作から Claude Code・MCP・ターミナルまでを通しで確かめる（E2E。カバレッジも測る）。macOS（Intel）。
 #        E2E はテストのファイルを、時間がそろうように 3 つに分け、3 台で並べて流す（.app は台ごとに作る）。
 #        台は build と並べて始め、out/ の要らない準備を済ませてから build を待つ
 # - check: ほかのジョブが全部通ったかを確かめ、3 つのカバレッジ（単体・本物の claude・E2E の分割ごと）を合わせて下限を確かめる。
@@ -127,7 +127,10 @@ jobs:
   cli:
     needs: changes
     if: needs.changes.outputs.run == 'true'
-    runs-on: macos-latest
+    # Intel の台で流す（app も）。Apple Silicon の台（macos-latest）は GitHub の側で足りず、何度流しても取れないことが続いたため（2026-12）。
+    # macos-26-intel は使わない。その台では、アイコンを配る macOS のサービス（iconservicesagent）が落ち続け、確認ダイアログ（NSAlert）を出すと止まる。
+    # Apple Silicon でだけ起きる不具合は、ここでは見つからない。台が取れるようになったら macos-latest に戻す（app と deps-cache.yml も）
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/npm-ci
@@ -200,7 +203,8 @@ jobs:
     # 待つのは changes だけ（10 秒ほど）。build は待たずに並べて始める
     needs: changes
     if: needs.changes.outputs.run == 'true'
-    runs-on: macos-latest
+    # cli と同じ理由で、Intel の台で流す
+    runs-on: macos-15-intel
     permissions:
       contents: read
       # build が終わったかを API で見る

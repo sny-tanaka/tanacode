@@ -782,6 +782,18 @@ describe('1Password SDK の取り出し役', () => {
     expect(sdkFailure(new Error('item not found'))).toMatch(/item was not found/);
   });
 
+  it('連携のライブラリを読み込めない失敗（SDK 0.6.0 から元のエラーが届く）を、承認されなかった・アイテムが無いと取り違えない', () => {
+    const dylib = '/Applications/1Password.app/Contents/Frameworks/libop_sdk_ipc_client.dylib';
+    for (const message of [
+      '1Password desktop application not found',
+      'Failed to initialize native library: sendMessage function not found on module.',
+      `dlopen(${dylib}, 0x0001): tried: '${dylib}' (code signature in <0000> '${dylib}' not valid for use in process: library load denied by system policy)`,
+      `dlopen(${dylib}, 0x0001): symbol not found in flat namespace '_napi_create_buffer'`,
+    ]) {
+      expect(sdkFailure(new Error(message))).toMatch(/Could not reach the 1Password app/);
+    }
+  });
+
   it('名前の無いアイテムは (untitled)、空の URL は除く', () => {
     expect(loginFromSdkItem(sdkItem({ title: '', websites: [{ url: '' }, { url: 'https://a.test' }] }))).toMatchObject({ title: '(untitled)', urls: ['https://a.test'] });
   });
