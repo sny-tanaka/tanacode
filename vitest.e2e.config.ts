@@ -15,6 +15,9 @@ export default defineConfig({
     include: ['test/e2e/**/*.test.ts'],
     testTimeout: 120_000,
     hookTimeout: 120_000,
+    // expect.poll の待ちの上限を、Playwright の待ち（test/e2e/app.ts の TIMEOUT_MS）とそろえる。既定の 1 秒では、画面がすぐ変わる操作でも、
+    // CI の遅い台で描き直しが間に合わずに落ちた。条件を満たせばすぐ先へ進むので、通るときの時間は変わらない
+    expect: { poll: { timeout: 30_000 } },
     fileParallelism: false,
     globalSetup: ['test/e2e/global-setup.ts'],
     sequence: { sequencer: durationSequencer(durations) },
