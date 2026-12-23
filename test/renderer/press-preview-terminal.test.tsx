@@ -182,7 +182,8 @@ describe('TerminalPanel: シェルのタブ', () => {
     await newShell();
     expect(tabNames()).toEqual(['zsh 1', 'zsh 2']);
     expect(selectedTab()).toBe(1);
-    expect([shown(termOf(0)), shown(termOf(1))]).toEqual([false, true]);
+    // 出すシェルは、タブが画面に出たあと（useEffect）で替わる
+    await waitFor(() => expect([shown(termOf(0)), shown(termOf(1))]).toEqual([false, true]));
 
     fireEvent.click(tabs()[0]);
     expect(selectedTab()).toBe(0);
@@ -548,12 +549,12 @@ describe('TerminalPanel: フォーカス', () => {
     Element.prototype.releasePointerCapture ??= () => {};
     const { rerender } = render(<Switchable sessionId="s1" />);
     await waitFor(() => expect(tabNames()).toEqual(['zsh 1']));
-    // CI（カバレッジを測る unit）で、ここが 1 度だけ 0 のまま落ちた（2026-11-25。手元の 3 回では再現せず）。
-    // 次に落ちたときに原因を読めるよう、落ちた時点の様子を失敗の文に残す
+    // フォーカスは、タブが画面に出たあと（useEffect）で移す。waitFor はタブが出たところで戻るので、重い CI では、移す前に確かめて
+    // 落ちた（2026-11-25・12-23）。移るまで待つ。落ちたときに原因を読めるよう、その時点の様子を失敗の文に残す
     const where = () => JSON.stringify({ active: `${document.activeElement?.tagName}.${document.activeElement?.className}`, focused: focusCount(), tabs: tabNames() });
-    expect(termOf(0).focused, where()).toBeGreaterThan(0);
+    await waitFor(() => expect(termOf(0).focused, where()).toBeGreaterThan(0));
     await newShell();
-    expect(termOf(1).focused, where()).toBeGreaterThan(0);
+    await waitFor(() => expect(termOf(1).focused, where()).toBeGreaterThan(0));
 
     let before = focusCount();
     fireEvent.click(tabs()[0]);
