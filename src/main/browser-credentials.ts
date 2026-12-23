@@ -49,7 +49,7 @@ export function parseItemRef(input: string): ItemRef {
 }
 
 // ---- 1Password SDK（デスクトップアプリ連携） ----
-// SDK の型のうち、使うものだけ（SDK を読み込まなくても型を書けるように。SDK 0.5.0 の dist/types.d.ts・client_builder.d.ts に合わせた）
+// SDK の型のうち、使うものだけ（SDK を読み込まなくても型を書けるように。SDK 0.6.0 の dist/types.d.ts・client_builder.d.ts に合わせた）
 export type SdkItem = {
   title: string;
   category: string;
@@ -75,7 +75,9 @@ const SDK_SETUP_HINT = 'Ask the user to open and unlock the 1Password app, and t
 export function sdkFailure(error: unknown): string {
   const text = errorText(error);
   const lower = text.toLowerCase();
-  if (/desktop application not found|native library is not available/.test(lower)) {
+  // アプリが無い・連携のライブラリを読み込めない。SDK 0.6.0 から、読み込めなかった元のエラー（dlopen の文・「… function not found on module」）が
+  // そのまま届く。dlopen の文には「denied by system policy」なども入るので、下の「断った」「見つからない」より先に見分ける
+  if (/desktop application not found|native library|dlopen\(/.test(lower)) {
     return 'Could not reach the 1Password app: it is not installed in /Applications, or tanacode could not load its integration library. Ask the user to install the 1Password app for Mac.';
   }
   if (DENIED.test(lower)) return 'The user did not approve the 1Password prompt, so nothing was filled. Do not retry unless the user asks.';
