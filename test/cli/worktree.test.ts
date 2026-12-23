@@ -152,12 +152,17 @@ describe(`Claude Code ${version} の worktree のセッション（大きなモ�
       files[`packages/${name}/package.json`] = '{}';
       files[`packages/${name}/node_modules/x/index.js`] = '';
     }
-    for (let i = 0; i < 40_000; i++) files[`src/d${i % 400}/f${i}.txt`] = `${i}\n`;
+    for (let i = 0; i < 40_000; i++) files[`src/d${i % 400}/f${i}.txt`] = process.env.SAME === '1' ? 'x\n' : `${i}\n`;
+    const t0 = Date.now();
+    const at = (what: string) => console.log(`PHASE same=${process.env.SAME} ${what} ${((Date.now() - t0) / 1000).toFixed(1)}s`);
     const api = new MockApi();
     const run = new ClaudeRun(await api.start(), { git: true, trusted: true, files });
+    at('フォルダとコミット');
     try {
       await run.startInWorktree();
+      at('.git ができた');
       await run.waitUntil('準備の終わり', () => run.chatEvents.some((e) => e.type === 'ready'), 120_000);
+      at('準備の終わり');
       // アプリの知らせ（node_modules を用意した場所）。worktree を作るのに時間がかかると、Claude Code も自分の知らせ
       // （「Worktree creation took 17s. …」）を出すので、それと取り違えない
       const note = run.chatEvents.find((e) => e.type === 'info' && e.text.includes('node_modules'));
@@ -166,6 +171,7 @@ describe(`Claude Code ${version} の worktree のセッション（大きなモ�
     } finally {
       await run.stop();
       await api.stop();
+      at('片付け');
     }
-  }, 180_000);
+  }, 400_000);
 });

@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { E2EApp } from './app';
 
@@ -48,15 +47,10 @@ describe('再起動の前に順番待ちだった発言', () => {
     const dialogs: string[] = [];
     app.page.once('dialog', (dialog) => {
       dialogs.push(dialog.message());
-      const t0 = Date.now();
-      console.log('DIAG dialog', dialog.type());
-      dialog.accept().then(() => console.log('DIAG accepted', Date.now() - t0), (e: unknown) => console.log('DIAG accept-error', String(e)));
+      void dialog.accept();
     });
     const before = await app.claudePids();
-    const diag = setTimeout(() => console.log(execFileSync('tmp-diag/hang.sh', ['再起動', String(app.app.process().pid)], { encoding: 'utf8' })), 12_000);
     await app.page.click('.claude-header [aria-label="再起動"]');
-    clearTimeout(diag);
-    console.log('DIAG clicked');
     expect(dialogs[0]).toContain('再起動しますか');
     for (let i = 0; ; i++) {
       const after = await app.claudePids();

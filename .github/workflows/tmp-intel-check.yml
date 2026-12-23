@@ -1,4 +1,4 @@
-# Intel の Mac のランナーで、確認ダイアログが止まる理由の調べ（調べ終えたら、このブランチごと消す）
+# 4 万ファイルのテストが、Intel のランナーで時間切れになる理由の調べ（調べ終えたら、このブランチごと消す）
 name: tmp-intel-check
 on:
   push:
@@ -7,18 +7,17 @@ permissions:
   contents: read
 jobs:
   diag:
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    runs-on: macos-15-intel
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26-intel, macos-15-intel]
+        order: ['1 0', '1 1 1']
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: tmp-diag/mini1.sh
-      - run: npm ci
-      - run: node tmp-diag/mini.cjs
+      - uses: ./.github/actions/npm-ci
+      - run: |
+          VERSION=$(sed -nE "s/^export const VERIFIED_CLAUDE_CODE_VERSION = '([0-9]+\.[0-9]+\.[0-9]+)';$/\1/p" src/shared/claude-code.ts)
+          npm install --no-save --prefix "$RUNNER_TEMP/claude" "@anthropic-ai/claude-code@$VERSION"
+          export TANACODE_CLAUDE_BIN=$RUNNER_TEMP/claude/node_modules/.bin/claude
+          for s in ${{ matrix.order }}; do SAME=$s npx vitest run --config vitest.cli.config.ts test/cli/worktree.test.ts -t 大きなモノレポ || true; done
