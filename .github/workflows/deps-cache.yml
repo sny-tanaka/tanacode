@@ -27,7 +27,8 @@ jobs:
   caches:
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # macOS は、ci.yml の cli・app と同じ台（Intel）
+        os: [ubuntu-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
