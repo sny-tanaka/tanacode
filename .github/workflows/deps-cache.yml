@@ -1,7 +1,7 @@
 # PR の CI（ci.yml・demo-site.yml）が使うキャッシュを、develop で作っておく。
 # PR で作ったキャッシュはその PR からしか読めず、ci.yml と demo-site.yml の tour は develop では動かないので、ここで作らないと、どの PR もはじめの CI は作るところからになる。
 # - node_modules（.github/actions/npm-ci）: ubuntu（unit・storybook・build・check）と macOS（cli）
-# - 翻訳の補助プログラム（ci.yml の app）: macOS（Intel。ci.yml の app と同じ台。補助を作るのに npm の依存は要らないので、node_modules は入れない）
+# - 翻訳の補助プログラム（ci.yml の app）: macOS
 # - WebKit の依存の apt の .deb（demo-site.yml の tour）: ubuntu
 # 作るのは、元が変わって develop に入ったときと、週に 1 回（キャッシュは 7 日使われないと消え、ランナーのイメージも変わる。あれば戻すだけで終わる）
 name: deps-cache
@@ -26,26 +26,24 @@ permissions:
 jobs:
   caches:
     strategy:
-      # Apple Silicon の台（macos-latest）が取れずに取りやめになっても、ほかのキャッシュは作る
-      fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, macos-15-intel]
+        # macOS は、ci.yml の cli・app と同じ台（Intel）
+        os: [ubuntu-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - if: matrix.os != 'macos-15-intel'
-        uses: ./.github/actions/npm-ci
+      - uses: ./.github/actions/npm-ci
       # ci.yml の app と同じキー
-      - if: matrix.os == 'macos-15-intel'
+      - if: runner.os == 'macOS'
         id: image
         run: echo "version=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
-      - if: matrix.os == 'macos-15-intel'
+      - if: runner.os == 'macOS'
         id: helper
         uses: actions/cache@v6
         with:
           path: build/native/tanacode-translate
           key: translate-helper-${{ steps.image.outputs.version }}-${{ hashFiles('native/translate/**', 'scripts/build-translate-helper.mjs') }}
-      - if: matrix.os == 'macos-15-intel' && steps.helper.outputs.cache-hit != 'true'
+      - if: runner.os == 'macOS' && steps.helper.outputs.cache-hit != 'true'
         run: node scripts/build-translate-helper.mjs --require
       # demo-site.yml の tour と同じキー
       - if: runner.os == 'Linux'

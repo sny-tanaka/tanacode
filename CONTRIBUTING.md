@@ -205,7 +205,7 @@ PR で、次のものを流します。develop への push では流しません
 | --- | --- | --- | --- |
 | `ci.yml` | `unit` | 型チェック（`npm run typecheck`）と、単体テスト（`npm run coverage`。カバレッジも測る） | ubuntu |
 | `ci.yml` | `storybook` | Storybook のビルド | ubuntu |
-| `ci.yml` | `cli` | 本物の claude（動作確認済のバージョン）での確認（`npm run coverage:cli`。下の「Claude Code との互換性の確かめ方」） | macOS |
+| `ci.yml` | `cli` | 本物の claude（動作確認済のバージョン）での確認（`npm run coverage:cli`。下の「Claude Code との互換性の確かめ方」） | macOS（Intel） |
 | `ci.yml` | `build` | アプリの JS をビルドする（`electron-vite build`。E2E のカバレッジのため、ソースマップ付き）。できた `out/` を `app` に渡す | ubuntu |
 | `ci.yml` | `app`（3 台） | `build` と並べて始め、`out/` の要らない準備を済ませてから `build` を待つ。`build` の `out/` から、配布と同じ手順で `.app` を作る（翻訳の補助プログラム・electron-builder。署名は ad-hoc で、配布物と同じ Hardened Runtime と entitlements）。同梱するもの（翻訳の補助・node-pty・Helper・ライセンスの表示）と署名・Hardened Runtime・entitlements も確かめる。できた `.app` で E2E（`npm run coverage:e2e`。カバレッジも測る）を、テストのファイルを 3 つに分けて流す | macOS（Intel） |
 | `ci.yml` | `check` | ほかのジョブが全部通ったかを確かめ、3 つのカバレッジ（E2E は分割ごと）を合わせて下限を確かめる（下の「カバレッジ」） | ubuntu |
@@ -220,7 +220,9 @@ PR で、次のものを流します。develop への push では流しません
   - コードスキャン（CodeQL の default setup）: PR・develop への push・週 1 回、TypeScript とワークフローを解析（3 分ほど）。必須のチェックではありません。Swift（`native/translate/main.swift`）は、CodeQL の自動ビルドが通る形（Xcode のプロジェクト・`Package.swift`）でないので対象外。
   - シークレットスキャン: リポジトリに入ったキーやトークンを見つけて警告。プッシュ保護（キーを含むプッシュを止める）はオフ。
 - アプリは macOS 専用なので、アプリ本体と Claude Code との互換性の確認（控えの記録も）は macOS で流します。Linux で動くかは確かめません。型チェック・単体テスト・Storybook・デモのサイト・カバレッジのまとめは OS に依らないので、ubuntu で流します。
-- `app` は、Intel の Mac のランナー（`macos-15-intel`）で流します。Apple Silicon のランナー（`macos-latest`）は GitHub の側で台が足りず、流し直しても取れずに取りやめになることが続いたためです（2026-12。Intel のランナーは数秒で取れました）。同じ Intel でも `macos-26-intel` は使いません。Electron の `window.confirm`（OS のダイアログ）で、ボタンが 1 つだけの最小のアプリでも画面が止まるためです。`npm run dist` はビルドする Mac に合わせて作るので、確かめるのは Intel の `.app` です。Apple Silicon でだけ起きる不具合は PR では見つからないので、台が取れるようになったら `macos-latest` に戻します（`ci.yml` の `app` と `deps-cache.yml`）。`cli` は、控えを記録する `claude-code-check.yml` とそろえて、`macos-latest` のままです。
+- `cli` と `app` は、Intel の Mac のランナー（`macos-15-intel`）で流します。Apple Silicon のランナー（`macos-latest`）は GitHub の側で台が足りず、流し直しても取れずに取りやめになることが続いたためです（2026-12。Intel のランナーは数秒で取れました）。
+  - Apple Silicon でだけ起きる不具合は、PR では見つかりません（`npm run dist` はビルドする Mac に合わせて作るので、E2E で確かめるのは Intel の `.app`）。台が取れるようになったら `macos-latest` に戻します（`ci.yml` の `cli`・`app` と `deps-cache.yml`）。毎日の互換性の確認（`claude-code-check.yml`）は `macos-latest` のままです。
+  - `macos-26-intel` は使いません。その台では、アイコンを配る macOS のサービス（`iconservicesagent`）が落ち続け、確認ダイアログ（`NSAlert`。Electron の `window.confirm` もこれを出す）を作るところで返事を待ったまま止まります。Electron を使わない、AppKit だけの小さなプログラムでも同じでした。
 - public のリポジトリなので、標準のランナー（macOS も）は無料です。気にするのは、PR がマージできるまでの待ち時間です。
   - そのため、互いに関わりの無いものは、ジョブを分けて並べて流します。ジョブの中でも、関わりの無いもの（翻訳の補助プログラムを作るのと `npm ci`、WebKit を入れるのとデモのビルド、PC とスマホのツアー）は並べて動かします。ただし、CPU を使い切るもの同士は並べません（macOS のランナーは 3 コアで、翻訳の補助プログラムとアプリのビルドを並べたら、ビルドが 1 分半ほど遅くなりました）。いちばん長いのは `build` と `app`（`.app` を作る・E2E）で、`check` がそれを待ってカバレッジを合わせます。
   - アプリの JS のビルドは、ubuntu のランナー（メモリ 16GB・4 コア）で行います。ソースマップ付きのビルドはメモリを 6GB ほど使い、macOS のランナー（7GB・3 コア）ではメモリをほぼ使い切って、かかる時間も 50 秒〜4 分半とぶれたためです。ビルドの設定に OS で変わるところは無く、`electron` と `node-pty` は `out/` に入らず外から読むので、ubuntu で作った `out/` を macOS で `.app` に詰められます（両方で作って比べ、同じになることを確かめました）。ビルドの時間の 4 分の 1 ほどは GC なので、ヒープの上限を 12GB、若い世代を 128MB と大きめにして減らしています（66 秒 → 61 秒。メモリは 7GB ほど）。時間のほとんどは Rollup の tree-shaking で、出力を変えずに縮める手はありません。
@@ -228,7 +230,7 @@ PR で、次のものを流します。develop への push では流しません
     - 分け方は、3 台の時間がそろうように、ファイルごとの時間（`test/e2e/durations.json`。CI で測った秒数）の長いものから順に、合計のいちばん短い台に入れます（下の「テストの部品」の `duration-sequencer.ts`）。vitest の既定の分け方（パスのハッシュの順に数で等分）では、重いファイル（`sessions.test.ts` など）が 1 つの台に寄るためです。
     - `app` の台は、`build` を `needs` で待たずに並べて始めます。`npm ci`・翻訳の補助・Claude Code を入れるところまで（`out/` が要らない準備。30〜60 秒）を `build`（2 分ほど）の間に済ませ、そのあと `build` が終わるのを API で待ちます（`actions: read`）。`build` が落ちたら、待つのをやめて失敗にします。
     - 台の中では、E2E を 1 つずつ流します。2 つずつ並べても、3 コアの台では CPU を取り合ってファイルごとの時間がほぼ倍になり、全体は 1〜2 割しか縮みませんでした（待ちの上限に近づいて、落ちやすくもなる）。
-    - 台ごとの速さは、同じ回の中でも 2 倍ほど違うことがあります（遅い台は `npm ci`・署名・E2E がそろって遅い）。ランナーの CPU・コア数・メモリはどれも同じ（Apple M1 の仮想・3 コア・7GB）なので、機械の違いではありません。3 台のうちいちばん遅い台で、全体の時間が決まります。
+    - 台ごとの速さは、Apple Silicon の台で流していたとき、同じ回の中でも 2 倍ほど違うことがありました（遅い台は `npm ci`・署名・E2E がそろって遅い）。ランナーの CPU・コア数・メモリはどれも同じ（Apple M1 の仮想・3 コア・7GB）なので、機械の違いではありません。3 台のうちいちばん遅い台で、全体の時間が決まります。
   - `npm ci` は、ubuntu のジョブと `cli` では、`node_modules` ごとキャッシュから戻して飛ばします（`.github/actions/npm-ci`。キーは OS・CPU・Node のメジャーバージョン・`package-lock.json`）。PR で作ったキャッシュはその PR からしか読めないので、develop で作っておきます（`deps-cache.yml`。依存が変わって develop に入ったときと、週 1 回）。`app` の台は Electron の本体も要り、準備は `build` の間に終わるので、`node_modules` はキャッシュしません。翻訳の補助プログラムは、元のファイル（`native/translate`・作るスクリプト）とランナーのイメージ（Xcode）が同じなら、前に作ったものを使います（作るのに 15〜50 秒かかり、遅い台では `build` の待ちに隠れきらなかったため。これも `deps-cache.yml` が develop で作ります）。`tour` でスマホのツアーに使う WebKit の依存（apt の `.deb`。185 個・140MB ほど）も、`deps-cache.yml` が develop で落としてキャッシュしておき、`tour` はそれを apt のキャッシュ（`/var/cache/apt/archives`）に戻してから入れます。ランナーの Ubuntu のミラーが極端に遅いことがあり、落としていると打ち切り（4 分を 2 回）に当たって落ちたためです。キーはランナーのイメージと Playwright のバージョンで、イメージが変わってまだ作られていないときは、前のイメージのものを戻します（バージョンの違う `.deb` だけをミラーから落とします）。ミラーから落とすときは、apt に任せる前に `scripts/prefetch-webkit-deps.sh` が、16 個を並べて、遅い（10 秒続けて 100KB/s を下回る）ミラーから次のミラー（`archive.ubuntu.com`・`mirrors.edge.kernel.org`）へ途中から切り替えながら落とします。apt は 1 つのミラーから 1 つずつ落とすので、つながり 1 つが 40KB/s ほどの日には、キャッシュを作る側も 20 分で落としきれなかったためです。
   - 同じものは 1 回だけ流します。アプリの JS は、カバレッジを測るためのソースマップ付きのビルドを 1 回だけ作り、そこから `.app` を作って E2E を流します（`.map` は `.app` に入りません）。デモのサイトも、PR では待ち時間 0 のビルド 1 回で、PC とスマホのツアーを流します。
   - `check` は develop のルールセットの必須のチェックです。前のジョブが失敗して飛ばされると、必須のチェックは通ったことになってしまうので、`check` は前のジョブの結果に関わらず動き、どれか 1 つでも通っていなければ失敗にします。
