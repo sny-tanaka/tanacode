@@ -183,11 +183,6 @@ page.on('console', (m) => {
 });
 let crashed = false;
 page.on('crash', () => (crashed = true));
-await page.addInitScript(() => {
-  const t = (window.__raf = []);
-  const f = () => { t.push(Math.round(performance.now())); requestAnimationFrame(f); };
-  requestAnimationFrame(f);
-});
 await page.goto(url);
 console.log(`ツアーを ${DEVICE} の画面で流します: ${url}`);
 
@@ -282,15 +277,6 @@ for (;;) {
   if (Date.now() - started > LIMIT_MS) break;
 }
 clearInterval(meter);
-for (const f of page.frames()) {
-  const r = await within(f.evaluate(() => {
-    const t = window.__raf ?? [];
-    const gaps = t.slice(1).map((x, i) => [x - t[i], t[i]]).sort((a, b) => b[0] - a[0]).slice(0, 5);
-    const i = document.querySelector('iframe.demo-stage')?.getBoundingClientRect();
-    return { n: t.length, first: t.slice(0, 4), last: t.slice(-4), gaps, now: Math.round(performance.now()), vis: document.visibilityState, inner: [innerWidth, innerHeight], vv: visualViewport && [visualViewport.width, visualViewport.height, visualViewport.scale, visualViewport.offsetTop], iframe: i && [i.x, i.y, i.width, i.height], focus: document.hasFocus() };
-  }).catch((e) => String(e)));
-  console.log('RAF', f.url().replace(/^.*?\d+\//, '/').slice(0, 40), JSON.stringify(r));
-}
 trace.freeze();
 measure();
 const seconds = elapsed();

@@ -1,0 +1,168 @@
+# Intel の Mac のランナーで E2E が動くかの試し（調べ終えたら、このブランチごと消す）
+name: tmp-intel-check
+on:
+  push:
+    branches: ['tmp/**']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/npm-ci
+      - name: アプリをビルドする
+        run: npx electron-vite build
+        env:
+          TANACODE_SOURCEMAP: 1
+          NODE_OPTIONS: --max-old-space-size=12288 --max-semi-space-size=128
+      # 82MB ほど。上げ下ろしの時間を縮めるため、圧縮は軽くする
+      - uses: actions/upload-artifact@v7
+        with:
+          name: out
+          path: out/
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+          compression-level: 1
+
+
+  app:
+    # 待つのは changes だけ（10 秒ほど）。build は待たずに並べて始める
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      # build が終わったかを API で見る
+      actions: read
+    strategy:
+      # 1 つが落ちても、ほかの分割は最後まで流す（落ちたテストを 1 回で全部見られるように）
+      fail-fast: false
+      matrix:
+        os: [macos-26-intel]
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      # 翻訳の補助プログラム（Swift。依存のパッケージは使わない）は、元のファイル（native/translate・作るスクリプト）と
+      # ランナーのイメージ（Xcode）が同じなら、前に作ったものを使う（作るのに 15〜50 秒かかり、遅い台では build の待ちに隠れきらなかった）。
+      # キーは deps-cache.yml（develop で作っておく）と同じ
+      - id: image
+        run: echo "version=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      - id: helper
+        uses: actions/cache@v6
+        with:
+          path: build/native/tanacode-translate
+          key: translate-helper-${{ steps.image.outputs.version }}-${{ hashFiles('native/translate/**', 'scripts/build-translate-helper.mjs') }}
+      # 無ければ、npm ci と並べて作る。配布用のビルドと同じく、作れなければ失敗にする
+      - name: 依存を入れる（あわせて翻訳の補助プログラムを作る）
+        env:
+          HELPER_CACHED: ${{ steps.helper.outputs.cache-hit }}
+        run: |
+          if [ "$HELPER_CACHED" = true ]; then
+            npm ci
+            exit 0
+          fi
+          log="$RUNNER_TEMP/translate-helper.log"
+          node scripts/build-translate-helper.mjs --require > "$log" 2>&1 &
+          helper=$!
+          npm ci
+          if ! wait "$helper"; then
+            cat "$log"
+            echo "::error::翻訳の補助プログラムを作れませんでした"
+            exit 1
+          fi
+          cat "$log"
+      # E2E で動かす claude は、動作確認済のバージョン（src/shared/claude-code.ts）。API はモックなので料金はかからない
+      - name: Claude Code を入れる
+        id: claude
+        run: |
+          VERSION=$(sed -nE "s/^export const VERIFIED_CLAUDE_CODE_VERSION = '([0-9]+\.[0-9]+\.[0-9]+)';$/\1/p" src/shared/claude-code.ts)
+          test -n "$VERSION" || { echo "::error::src/shared/claude-code.ts に VERIFIED_CLAUDE_CODE_VERSION が見つかりません"; exit 1; }
+          npm install --no-save --prefix "$RUNNER_TEMP/claude" "@anthropic-ai/claude-code@$VERSION"
+          echo "bin=$RUNNER_TEMP/claude/node_modules/.bin/claude" >> "$GITHUB_OUTPUT"
+      # build が終わるのを待つ。落ちたり取りやめになったりしたら、ここで失敗にする。
+      # filter=latest: やり直した回は、やり直した build を見る（落ちたジョブだけのやり直しでは、前の回の通った build を見る）。
+      # API がたまたま失敗しても待ち続け、5 回続けて読めなければ失敗にする
+      - name: build を待つ
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          errors=0
+          for _ in $(seq 1 180); do
+            if ! conclusion=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest" \
+              --jq '.jobs[] | select(.name == "build") | .conclusion // "running"'); then
+              errors=$((errors + 1))
+              [ "$errors" -lt 5 ] || { echo "::error::build の状態を読めません"; exit 1; }
+              sleep 5
+              continue
+            fi
+            errors=0
+            case "$conclusion" in
+              success) exit 0 ;;
+              running | "") sleep 5 ;;
+              *) echo "::error::build が通りませんでした（$conclusion）"; exit 1 ;;
+            esac
+          done
+          echo "::error::build が 15 分たっても終わりません"
+          exit 1
+      - name: ビルドしたもの（out/）を受け取る
+        uses: actions/download-artifact@v8
+        with:
+          name: out
+          path: out/
+      # 証明書は無いので ad-hoc で署名する（npm run dist と同じ）。
+      # electron-builder は PR のビルドでは署名を飛ばすので、CSC_FOR_PULL_REQUEST で署名させる
+      # （このジョブは証明書も Secrets も使わないので、PR のコードに署名させても漏れるものは無い）
+      - run: node scripts/electron-builder.mjs --mac --publish never
+        env:
+          CSC_FOR_PULL_REQUEST: 'true'
+      - name: できた .app を確かめる
+        run: |
+          app=$(ls -d dist/mac*/tanacode.app)
+          echo "できた .app: $app"
+          # 同梱するもの（翻訳の補助プログラム・pty を動かす node-pty・Dock に出ない Helper・ライセンスの表示）
+          test -x "$app/Contents/Resources/tanacode-translate"
+          for file in LICENSE.txt LICENSE.electron.txt LICENSES.chromium.html THIRD_PARTY_NOTICES.txt; do
+            test -s "$app/Contents/Resources/$file" || { echo "::error::$file が .app に入っていません"; exit 1; }
+          done
+          test -d "$app/Contents/Resources/app.asar.unpacked/node_modules/node-pty"
+          test -x "$app/Contents/Frameworks/tanacode Helper.app/Contents/MacOS/tanacode Helper"
+          codesign --verify --deep --strict "$app"
+          # 配布物と同じく Hardened Runtime と entitlements（JIT・ライブラリの検証を切る）で署名し、そのまま下の E2E で動きを確かめる
+          for target in "$app" "$app/Contents/Frameworks/tanacode Helper.app" "$app/Contents/Resources/tanacode-translate"; do
+            codesign -d --verbose=2 "$target" 2>&1 | grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]*\(.*runtime' \
+              || { echo "::error::$target に Hardened Runtime が付いていません"; exit 1; }
+          done
+          for key in com.apple.security.cs.allow-jit com.apple.security.cs.disable-library-validation; do
+            codesign -d --entitlements - --xml "$app" 2>/dev/null | grep -q "<key>$key</key>" \
+              || { echo "::error::$app の entitlements に $key がありません"; exit 1; }
+          done
+      # 配る形のまま動くかを確かめるため、できた .app で流す。.app のスクリプト（…/app.asar/out/…）のカバレッジは、
+      # .app に詰めたのと同じ out/ とソースマップで src の行に戻す（scripts/e2e-coverage.mjs）
+      - name: できた .app を、画面の操作から通しで確かめる（E2E。カバレッジも測る）
+        env:
+          TANACODE_CLAUDE_BIN: ${{ steps.claude.outputs.bin }}
+          SHARD: ${{ matrix.shard }}/3
+        run: |
+          app=$(ls -d dist/mac*/tanacode.app)
+          TANACODE_E2E_APP="$PWD/$app/Contents/MacOS/tanacode" npm run coverage:e2e -- --shard="$SHARD"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage-e2e-${{ matrix.os }}-${{ matrix.shard }}
+          path: coverage/e2e/coverage-final.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+      # 落ちたテストの画面の写し・メインプロセスの出力・モックの API の呼び出し
+      - name: E2E の失敗の手がかりを残す
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-results-${{ matrix.os }}-${{ matrix.shard }}
+          path: test-results/e2e/
+          if-no-files-found: ignore
+          overwrite: true
+
