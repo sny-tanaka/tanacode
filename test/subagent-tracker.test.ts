@@ -308,6 +308,17 @@ describe('SubagentTracker', () => {
     expect(runs.length).toBe(before + 1);
   });
 
+  it('会話ログを読んでいる間に、使用量の付いた完了通知が届いたら、ツールの回数は通知のものにする（読んだ分を足して二重に数えない）', async () => {
+    tracker.start('toolu_agent', sessionDir, true, null);
+    meta(AGENT_ID, { toolUseId: 'toolu_agent' });
+    writeFileSync(log(AGENT_ID), toolUseLine('t1', 'Bash', { command: 'echo 1' }));
+    // 読み始めてから読み終わるまでの間に、通知が届く
+    const reading = poll();
+    tracker.notified('toolu_agent', 'completed', '結果', { totalTokens: 100, toolUses: 1, durationMs: 2000 });
+    await reading;
+    expect(run('toolu_agent')).toMatchObject({ state: 'done', toolCalls: 1, recent: [{ name: 'Bash' }] });
+  });
+
   it('1 秒ごとに読み、実行中のものが無くなったら読むのをやめる。読んでいる途中に重ねて読まない', async () => {
     vi.useFakeTimers();
     tracker.start('toolu_agent', sessionDir, true, null);

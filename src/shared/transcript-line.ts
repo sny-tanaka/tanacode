@@ -108,6 +108,10 @@ const IGNORED_TYPES = new Set([
   // API の呼び出しの経路の控え（2.1.337 から。provider（customEndpoint など）・credential（key・login など）・sessionId だけ。
   // Claude Code が自分で使う付帯情報で、会話の中身ではない）
   'api-request-route',
+  // ツールの実行を始めた印（2.1.349 から。toolUseId・name・input など）。やり直すと困るかもしれない呼び出しを動かす直前に、応答の行より先に
+  // 書く。途中で落ちた会話を開き直すときのためのものと見られる。同じ呼び出しは応答の行の tool_use に、結果は（途中で落ちたときも）
+  // tool_result に出るので、チャットには出さない
+  'call-started',
   // Claude アプリの成果物（コメントの見張り・自動の反応）とフレームへのリンク
   'artifact-comment-monitor',
   'artifact-autoreact-ledger',
