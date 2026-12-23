@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import DOMPurify from 'dompurify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Markdown, markdownHtml } from '../../src/renderer/src/chat/Markdown';
 import { mockApi } from './mock-api';
@@ -166,5 +167,14 @@ describe('markdownHtml（作業の書き出し）', () => {
     const note = box.querySelector('a.markdown-external-image');
     expect(note?.getAttribute('href')).toBe('https://evil.example/a.png');
     expect(note?.hasAttribute('title')).toBe(false);
+  });
+
+  it('消毒の結果が無い（DOMPurify が null を返す）ときは、消毒していないものを出さず、空にする', () => {
+    const sanitize = vi.spyOn(DOMPurify, 'sanitize').mockReturnValueOnce(null as never);
+    try {
+      expect(markdownHtml('**本文**')).toBe('');
+    } finally {
+      sanitize.mockRestore();
+    }
   });
 });

@@ -1,8 +1,7 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
-import DOMPurify from 'dompurify';
 import { t } from '@shared/i18n';
 import { PlayIcon, iconHtml } from '../icons';
-import { marked, replaceExternalImages } from '../markdown';
+import { marked, replaceExternalImages, sanitizeHtml } from '../markdown';
 import { fileCandidates, linkFiles } from './filePaths';
 import { foundFiles, resolveFiles } from './fileLinks';
 import { stripControlChars } from './sanitize';
@@ -50,7 +49,7 @@ function render(text: string): { html: string; commands: (string | null)[] } {
 
 // 作業の書き出し（静的な HTML）用。チャットと同じ整形と消毒をして、文字列で返す（実行ボタンは付けない）
 export function markdownHtml(text: string): string {
-  const fragment = DOMPurify.sanitize(render(text).html, { ...SANITIZE, RETURN_DOM_FRAGMENT: true });
+  const fragment = sanitizeHtml(render(text).html, SANITIZE);
   replaceExternalImages(fragment);
   // 「既定のブラウザで開く」はアプリの中の言い方なので外す（書き出した HTML ではふつうのリンク）
   fragment.querySelectorAll('.markdown-external-image').forEach((note) => note.removeAttribute('title'));
@@ -80,7 +79,7 @@ export function Markdown({ text, onRunCommand, sessionId, onOpenFile }: Props) {
   const linkSession = onOpenFile ? sessionId : undefined;
 
   useLayoutEffect(() => {
-    const fragment = DOMPurify.sanitize(html, { ...SANITIZE, RETURN_DOM_FRAGMENT: true });
+    const fragment = sanitizeHtml(html, SANITIZE);
     // 外の画像は読みにいかず、リンクに置き換える（返答に仕込まれた画像の URL で、会話の中身を外へ送られないように）。
     // 置き換えで付ける class は消毒の許可に無いので、消毒のあと・画面に入れる前に置き換える
     replaceExternalImages(fragment);

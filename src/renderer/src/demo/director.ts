@@ -19,6 +19,9 @@ export function setPaused(value: boolean): void {
 // 待ち時間を短く切り詰め（画面が描き直す間だけ待つ）、カーソルは飛ばして動かし、文字は一度に入れる
 let fast = false;
 const FAST_STEP_MS = 30;
+// 要素が出るのを待つとき（Director の find）に、諦める前に待つ描き直しの回数と、描き直しが来なくても諦める時間
+const FIND_FRAMES = 3;
+const FIND_LIMIT_MS = 60_000;
 
 export function setFastForward(value: boolean): void {
   fast = value;
@@ -226,13 +229,25 @@ export class Director {
     if (left > 0) await sleep(left / WAIT);
   }
 
-  // 要素が出るまで待つ（最大 timeout ms。一時停止している間は数えない）
+  // 要素が出るまで待つ（最大 timeout ms。一時停止している間は数えない）。
+  // 描き直しのときに出る要素（Monaco の行など）もあるので、時間が過ぎても、待ち始めてから FIND_FRAMES 回描き直すまでは諦めない。
+  // GPU の無い CI のスマホのツアー（WebKit）では、1 回の描き直しに 7 秒かかる台があり、次の描き直しより先に諦めて止まっていた
   async find(target: Target, timeout = 8000): Promise<Element> {
-    for (let waited = 0; ; waited += 50) {
-      const el = resolve(target);
-      if (el) return el;
-      if (waited > timeout) throw new Error(`demo: 要素が見つかりません: ${String(target)}`);
-      await sleep(50);
+    let frames = 0;
+    let frame = requestAnimationFrame(function count() {
+      frames++;
+      frame = requestAnimationFrame(count);
+    });
+    try {
+      for (let waited = 0; ; waited += 50) {
+        const el = resolve(target);
+        if (el) return el;
+        // 描き直しが来ないとき（裏に回ったタブなど）は、FIND_LIMIT_MS で諦める
+        if (waited > timeout && (frames >= FIND_FRAMES || waited > FIND_LIMIT_MS)) throw new Error(`demo: 要素が見つかりません: ${String(target)}`);
+        await sleep(50);
+      }
+    } finally {
+      cancelAnimationFrame(frame);
     }
   }
 

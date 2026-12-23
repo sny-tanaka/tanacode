@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import DOMPurify from 'dompurify';
 import { t } from '@shared/i18n';
-import { marked, replaceExternalImages } from '../markdown';
+import { marked, replaceExternalImages, sanitizeHtml } from '../markdown';
 import { token } from '../theme';
 import { editorTheme, monaco } from './monaco';
 
@@ -90,7 +89,7 @@ export function MarkdownPreview({ sessionId, path, model, onOpenFile }: Props) {
     // 文書として読むので、チャットと違い単独の改行は段落内の空白として扱う（GitHub と同じ）
     const html = marked.parse(text, { async: false, gfm: true, breaks: false });
     // 部品に分けてから差し込む。innerHTML に入れると、書き換える前の相対パスの画像を読みにいってしまう
-    const fragment = DOMPurify.sanitize(html, { ...SANITIZE, RETURN_DOM_FRAGMENT: true });
+    const fragment = sanitizeHtml(html, SANITIZE);
     keepPreviewParts(fragment);
     // 外の画像（http(s)）は読み込まず、ブラウザで開くリンクにする
     replaceExternalImages(fragment);

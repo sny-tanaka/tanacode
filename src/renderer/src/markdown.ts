@@ -1,3 +1,4 @@
+import DOMPurify, { type Config } from 'dompurify';
 import { marked, Tokenizer } from 'marked';
 import markedCjkFriendly from 'marked-cjk-friendly';
 import { t } from '@shared/i18n';
@@ -23,6 +24,12 @@ marked.use({
 });
 
 export { marked };
+
+// Markdown から作った HTML を消毒して、画面に入れる前の部品にする。描いてよいタグと属性は、描く所（チャット・プレビュー）ごとに config で渡す。
+// DOMPurify は、文書の body を作れなかったときだけ null を返す（消毒の設定で起きることではない）。消毒できていないものは出さず、空にする
+export function sanitizeHtml(html: string, config: Config): DocumentFragment {
+  return DOMPurify.sanitize(html, { ...config, RETURN_DOM_FRAGMENT: true }) ?? document.createDocumentFragment();
+}
 
 // 外の画像（http(s) の src）。// で始まるものも、https:example.com のように // の無いものも、ブラウザは外へ読みにいく
 const EXTERNAL_IMAGE = /^(?:https?:|\/\/)/i;
