@@ -83,6 +83,7 @@ function Pane({
   width,
   contextTokens = null,
   suggestion,
+  onLoadEarlier,
 }: {
   items: ChatItem[];
   settingsFile?: string | null;
@@ -104,6 +105,7 @@ function Pane({
   width?: number;
   contextTokens?: number | null;
   suggestion?: string;
+  onLoadEarlier?: () => Promise<void>;
 }) {
   const [terminalOpen, setTerminalOpen] = useState(terminalMode);
   const [shownComments, setShownComments] = useState(comments);
@@ -125,7 +127,9 @@ function Pane({
           exitReason,
           items,
           unsent,
+          ...(onLoadEarlier && { earlier: { targets: {} } }),
         }}
+        onLoadEarlier={onLoadEarlier}
         partials={partials}
         workflows={new Map()}
         subagents={new Map()}
@@ -191,6 +195,19 @@ const withUnknown: ChatItem[] = [
   tool('b1', 'Bash', 'npm test'),
   { kind: 'text', id: 't1', text: '`useEffect` の依存の配列を直しました。テストも通っています。' },
 ];
+
+// スマホの画面の長い会話。最後のところだけを読み、上の端のボタンで読み足す（読んでいた行の位置は動かない）
+function EarlierPane() {
+  const all = useMemo(() => conversation(60), []);
+  const [count, setCount] = useState(10);
+  const more = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    setCount((c) => c * 2);
+  };
+  return <Pane items={all.slice(-count)} onLoadEarlier={count < all.length ? more : undefined} width={390} />;
+}
+
+export const 前の会話を読み足す: Story = { args: { items: [] }, render: () => <EarlierPane /> };
 
 // 3 秒ごとに返答が増える。最下部にいれば追いかけ、上へスクロールしていれば追いかけずにボタンを出す
 function GrowingPane() {

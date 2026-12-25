@@ -54,7 +54,8 @@ import type { AgentLogRef, TaskRef } from '@shared/task';
 import { listCommands } from './commands';
 import { imageOf } from './image-cache';
 import { DEFAULT_PTY_SIZE } from './session-manager';
-import { snapshotSince } from './snapshot-since';
+import { tailEvents } from '@shared/chat-tail';
+import { chatLimit, snapshotSince } from './snapshot-since';
 import { readModelCatalog } from './model-catalog';
 import { SystemMonitor } from './system-monitor';
 import { ClaudeCompatMonitor } from './claude-compat';
@@ -911,7 +912,7 @@ function registerIpc(): void {
   handle(IpcChannel.SessionsRemoveLeftWorktree, (e, id: string) => P(e).removeLeftWorktree(id));
   handle(IpcChannel.SessionsUnarchive, (e, id: string) => P(e).manager.unarchive(id));
   // since は形を確かめてから使う（違えば全部を返す）
-  handle(IpcChannel.SessionsSnapshot, (e, id: string, since?: unknown) => P(e).manager.snapshot(id, snapshotSince(since)));
+  handle(IpcChannel.SessionsSnapshot, (e, id: string, since?: unknown, limit?: unknown) => P(e).manager.snapshot(id, snapshotSince(since), chatLimit(limit)));
   const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []);
   handle(IpcChannel.SessionsSubmit, (e, id: string, text: string, attachments: string[], pastes?: string[], options?: SubmitOptions) => {
     const manager = P(e).manager;
@@ -949,7 +950,7 @@ function registerIpc(): void {
     for (const target of targets) if (!p.manager.summary(target)) p.walkthroughControl?.forget(target);
     return removal;
   });
-  handle(IpcChannel.SessionsHistory, (e, id: string) => P(e).manager.history(id));
+  handle(IpcChannel.SessionsHistory, async (e, id: string, limit?: unknown) => tailEvents(await P(e).manager.history(id), chatLimit(limit)));
   handle(IpcChannel.ChatImage, (_e, key: string) => imageOf(key));
   handle(IpcChannel.SessionsExportSource, (e, id: string) => P(e).manager.exportSource(id));
   handle(IpcChannel.SessionsExportSave, (_e, html: unknown, fileName: unknown) => saveExport(html, fileName));

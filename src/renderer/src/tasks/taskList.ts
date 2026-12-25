@@ -40,6 +40,8 @@ export function buildTasks(
   subagents: ReadonlyMap<string, SubagentRun>,
   workflows: ReadonlyMap<string, WorkflowRun>,
   bash: ReadonlyMap<string, BashTask>,
+  // 読んでいない前の会話の、タスクの呼び出しの target（スマホの画面）
+  earlierTargets: Readonly<Record<string, string>> = {},
 ): TaskEntry[] {
   const tools = new Map(items.filter((i) => i.kind === 'tool').map((i) => [i.id, i]));
   const entries: TaskEntry[] = [];
@@ -49,7 +51,7 @@ export function buildTasks(
     entries.push({
       ref,
       key: taskKey(ref),
-      name: tools.get(run.toolUseId)?.target || t('tasks.list.untitledSubagent'),
+      name: tools.get(run.toolUseId)?.target || earlierTargets[run.toolUseId] || t('tasks.list.untitledSubagent'),
       state: run.state,
       background: run.background,
       startedAt: run.startedAt,

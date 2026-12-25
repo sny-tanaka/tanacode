@@ -113,6 +113,33 @@ const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)))
 const box = () => document.querySelector('.chat-input textarea') as HTMLTextAreaElement;
 const selectByTitle = (prefix: string) => document.querySelector(`.chat-options select[title^="${prefix}"]`) as HTMLSelectElement;
 
+describe('前の会話を読み足す（スマホの画面）', () => {
+  it('行が届くのと読み終わりが同じ描画になっても、読んでいた行の位置を保つ', async () => {
+    // jsdom には配置が無いので、一覧の高さを行の数から作る
+    vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
+      return this.children.length * 100;
+    });
+    const row = (i: number) => ({ kind: 'text' as const, id: `t${i}`, text: `${i} 番目` });
+    const rows = (from: number) => Array.from({ length: 40 - from }, (_, i) => row(from + i));
+    let done = noop;
+    const onLoadEarlier = () => new Promise<void>((resolve) => (done = resolve));
+    const view = render(<ClaudePane {...props({ chat: chatOf({ items: rows(30), earlier: { targets: {} } }), onLoadEarlier })} />);
+    const list = document.querySelector('.chat-list') as HTMLElement;
+    const button = screen.getByRole('button', { name: '前の会話を表示' }) as HTMLButtonElement;
+    list.scrollTop = 50;
+    const fromBottom = list.scrollHeight - 50;
+    fireEvent.click(button);
+    expect(button.disabled).toBe(true);
+    await act(async () => {
+      done();
+      await Promise.resolve();
+      view.rerender(<ClaudePane {...props({ chat: chatOf({ items: rows(0) }), onLoadEarlier })} />);
+    });
+    expect(screen.queryByRole('button', { name: '前の会話を表示' })).toBeNull();
+    expect(list.scrollHeight - list.scrollTop).toBe(fromBottom);
+  });
+});
+
 describe('ヘッダー', () => {
   it('Remote Control のスイッチは、開いているセッションの切り替えを頼み、終わるまで押せない。描き直してセッションが変わったら、そのセッションのものを切り替える', async () => {
     let answer: (error: string | null) => void = noop;

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import type { ChatEvent, HookRun, PartialBlock, PullRequestLink, QuestionAnswer, SentFiles, TaskChange, TodoItem, UnsentPrompt } from '@shared/chat';
 import type { CardRef } from '@shared/checklist-tools';
-import type { ChatBatch, SessionSnapshot } from '@shared/ipc';
+import { REMOTE_CHAT_EVENTS } from '@shared/chat-tail';
+import type { ChatBatch, SessionSnapshot, SnapshotSince } from '@shared/ipc';
 import type { SessionState } from '@shared/session-tools';
 import type { UnknownEvent, UnknownProblem } from '@shared/unknown-event';
 import { useSessionValues } from '../sessionValues';
@@ -92,6 +93,8 @@ export type ChatState = {
   // Stop のフックの、どのフックのものかが分かる失敗・止めた記録（アプリのフックの印を含む）が届いた回（toolUseId。新しいものを後ろに、少しだけ持つ）。
   // 要約の行の、どのフックのものか分からない失敗（unattributed）を、失敗として出すかを決めるのに使う
   stopHookRecords: string[];
+  // 前の会話を読んでいない（スマホの画面）。targets: 読んでいないタスクの呼び出しの target
+  earlier?: { targets: Record<string, string> };
 };
 
 // Claude が書いている途中の応答の文と思考（main が配信に載せる今の全部。会話ログに出たら、その応答と同じ配信で外れる）。
@@ -490,7 +493,10 @@ function apply(state: ChatState, event: ChatEvent, rows: Rows): ChatState {
       // 最適化圧縮の切り替え（アプリが打った /clear）では、チャットを消さない。人が読んでいる途中の答えが、画面から消えないように
       // （前の会話はそのまま残り、再開の知らせの行が区切りになる。ふつうの圧縮と同じ見え方）。人が打った /clear は消す
       if (!event.compact) rows.clear();
-      return { ...state, todos: null, pendingTasks: {} };
+      return { ...state, todos: null, pendingTasks: {}, ...(event.compact ? {} : { earlier: undefined }) };
+    case 'earlier':
+      rows.clear();
+      return { ...state, earlier: { targets: event.targets } };
     case 'replace': {
       rows.clear();
       let next = EMPTY_CHAT;
@@ -535,7 +541,8 @@ type Entry = { chat: ChatState; partial: PartialBlock[]; nextSeq: number; epoch?
 // 巻き戻しの組み立て直し（replace）では、書いている途中の文は main が持つものなので残す
 const CLEARS_PARTIAL = new Set<ChatEvent['type']>(['turn-end', 'process-exit', 'reset', 'process-start']);
 
-function withSnapshot(current: Entry | undefined, snapshot: SessionSnapshot): Entry | undefined {
+// wider: 前の会話まで数を増やして読んだもの。通し番号が同じでも置き換える
+function withSnapshot(current: Entry | undefined, snapshot: SessionSnapshot, wider = false): Entry | undefined {
   const { fromSeq, events, partial, epoch, delta } = snapshot;
   // 続きだけ（delta）は、ライブの配信と同じに当てる（持っているものの続きでなければ、当てずに読み直す側に任せる）
   if (delta) {
@@ -546,7 +553,7 @@ function withSnapshot(current: Entry | undefined, snapshot: SessionSnapshot): En
   // スナップショット取得中に届いたライブ配信の方が新しければそちらを残す（印は覚え直す。次に続きだけを頼めるように）。
   // 持っているものが別の控え（作り直す前）のものなら、通し番号を比べられないので置き換える
   const sameRuntime = !current?.epoch || !epoch || current.epoch === epoch;
-  if (current && sameRuntime && current.nextSeq >= fromSeq + events.length) return current.epoch === epoch ? current : { ...current, epoch };
+  if (!wider && current && sameRuntime && current.nextSeq >= fromSeq + events.length) return current.epoch === epoch ? current : { ...current, epoch };
   return { chat: chatFromEvents(events), partial: partial ?? NO_PARTIAL, nextSeq: fromSeq + events.length, epoch };
 }
 
@@ -667,6 +674,8 @@ export function useSessionChats(selectedId: string | null, listed: ReadonlySet<s
   chatOf: (sessionId: string | null) => ChatState;
   partials: PartialSource;
   load: (sessionId: string) => void;
+  // 前の会話を読み足す（スマホの画面。読み終えたら解決する）
+  loadEarlier: (sessionId: string) => Promise<void>;
   // 動いていたときのチャットを捨てて、起動前に戻す
   reset: (sessionId: string) => void;
 } {
@@ -705,6 +714,30 @@ export function useSessionChats(selectedId: string | null, listed: ReadonlySet<s
   // 読んでいる途中のセッション（返るまで、スナップショットを重ねて読まない。スマホの通信量を増やさない）。
   // 途中で頼まれたら（again）、返ったあとに 1 回だけ読み直す（途中で捨てた・進んだ分を取りこぼさない）
   const loading = useRef(new Map<string, { again: boolean }>());
+  // スマホの画面で読む、会話の最後のイベントの数（「前の会話を表示」で増やしたセッションだけ持つ）
+  const limits = useRef(new Map<string, number>());
+  const snapshotOf = useCallback((sessionId: string, since?: SnapshotSince) => {
+    if (isRemoteMode()) return window.tanacode.sessions.snapshot(sessionId, since, limits.current.get(sessionId) ?? REMOTE_CHAT_EVENTS);
+    return since ? window.tanacode.sessions.snapshot(sessionId, since) : window.tanacode.sessions.snapshot(sessionId);
+  }, []);
+  const loadEarlier = useCallback(
+    async (sessionId: string) => {
+      const before = limits.current.get(sessionId) ?? REMOTE_CHAT_EVENTS;
+      limits.current.set(sessionId, before * 2);
+      try {
+        const snapshot = await snapshotOf(sessionId);
+        // 読んでいる間に進んだ分があれば、その続きも読む
+        const ahead = (peek(sessionId)?.nextSeq ?? 0) > snapshot.fromSeq + snapshot.events.length;
+        change(sessionId, (prev) => withSnapshot(prev, snapshot, true));
+        if (ahead) loadRef.current(sessionId);
+      } catch (error) {
+        limits.current.set(sessionId, before);
+        throw error;
+      }
+    },
+    [change, peek, snapshotOf],
+  );
+  const loadRef = useRef<(sessionId: string) => void>(() => {});
   const load = useCallback(
     (sessionId: string) => {
       const inFlight = loading.current.get(sessionId);
@@ -717,7 +750,7 @@ export function useSessionChats(selectedId: string | null, listed: ReadonlySet<s
       // 持っているチャットがあれば、その続きだけを頼む（スマホの画面が、開くたび・つなぎ直すたびに会話の全部を読み直さない）
       const have = peek(sessionId);
       const since = have?.epoch ? { seq: have.nextSeq, epoch: have.epoch } : undefined;
-      void (since ? window.tanacode.sessions.snapshot(sessionId, since) : window.tanacode.sessions.snapshot(sessionId))
+      void (since ? snapshotOf(sessionId, since) : snapshotOf(sessionId))
         .then((snapshot) => {
           // 続きを当てられなかった（読み終える前に捨てた・別の控えのものに替わった）ら、読み直す（持っていなければ全部、違う控えのものなら main が全部を返す）
           if (snapshot.delta && peek(sessionId)?.epoch !== snapshot.epoch) {
@@ -731,8 +764,9 @@ export function useSessionChats(selectedId: string | null, listed: ReadonlySet<s
           if (entry.again) load(sessionId);
         });
     },
-    [change, peek],
+    [change, peek, snapshotOf],
   );
+  loadRef.current = load;
 
   useEffect(
     () =>
@@ -750,8 +784,14 @@ export function useSessionChats(selectedId: string | null, listed: ReadonlySet<s
     if (selectedId && isRemoteMode()) load(selectedId);
   }, [selectedId, load]);
 
-  const reset = useCallback((sessionId: string) => change(sessionId, () => undefined), [change]);
+  const reset = useCallback(
+    (sessionId: string) => {
+      limits.current.delete(sessionId);
+      change(sessionId, () => undefined);
+    },
+    [change],
+  );
 
   const chatOf = useCallback((sessionId: string | null) => valueOf(sessionId)?.chat ?? EMPTY_CHAT, [valueOf]);
-  return { chatOf, partials, load, reset };
+  return { chatOf, partials, load, loadEarlier, reset };
 }

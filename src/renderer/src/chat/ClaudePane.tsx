@@ -131,6 +131,8 @@ type Props = {
   onTakePending: () => PendingSend | null;
   // このセッションに予約したメッセージ（時刻の早い順）
   scheduled: ScheduledMessage[];
+  // 読んでいない前の会話（chat.earlier）を読み足す
+  onLoadEarlier?: () => Promise<void>;
 };
 
 // App はチャットのイベントなどで頻繁に描き直されるので、props が変わったときだけ描き直す
@@ -167,6 +169,7 @@ export const ClaudePane = memo(function ClaudePane({
   pending,
   onTakePending,
   scheduled,
+  onLoadEarlier,
 }: Props) {
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<string[]>([]);
@@ -218,6 +221,15 @@ export const ClaudePane = memo(function ClaudePane({
   const rows = useMemo(() => (previousRows.current = reuseGroups(previousRows.current, groupTools(chat.items))), [chat.items]);
   const runCommand = useCallback((command: string) => runInTerminal(session.id, command), [session.id]);
   const stickToBottom = useRef(true);
+  // 前の会話を読み足しているセッション。読んだ行は上に増えるので、描く直前の下の端からの距離（earlierHold）を控え、描いたあとに戻す
+  // （iOS の Safari は、上に行が増えたときに位置を保たない）
+  const [loadingEarlier, setLoadingEarlier] = useState<string | null>(null);
+  const shownEarlier = useRef(chat.earlier);
+  const earlierHold = useRef<number | null>(null);
+  // 読み足した行をまだ描いていないセッション。読み込み中の表示（loadingEarlier）は、行と同じ描画で消えることがあるので、判定に使わない
+  const awaitingEarlier = useRef<string | null>(null);
+  earlierHold.current =
+    awaitingEarlier.current === session.id && chat.earlier !== shownEarlier.current && listRef.current ? listRef.current.scrollHeight - listRef.current.scrollTop : null;
   // 最下部から離れている（「最新のメッセージへ」のボタンを出す）
   const [awayFromBottom, setAwayFromBottom] = useState(false);
   // ボタンで最下部へなめらかに送っている途中。途中の位置では、最下部から離れたと見なさない
@@ -402,12 +414,21 @@ export const ClaudePane = memo(function ClaudePane({
     stickToBottom.current = true;
     setAwayFromBottom(false);
     jumping.current = false;
+    awaitingEarlier.current = null;
     // 書き出しの確認は、開いたセッションのもの。切り替えたら閉じる
     setExporting(false);
   }
 
   useLayoutEffect(() => {
     const list = listRef.current;
+    shownEarlier.current = chat.earlier;
+    if (list && earlierHold.current !== null) {
+      awaitingEarlier.current = null;
+      list.scrollTop = list.scrollHeight - earlierHold.current;
+      lastScrollTop.current = list.scrollTop;
+      updateBottom(list);
+      return;
+    }
     if (list && stickToBottom.current) toBottom(list);
   }, [chat.items, chat.status, chat.unsent, scheduled, session.id]);
   // 書いている途中の文が伸びたときも追いかける（途中の文の行だけが描き直すので、上の effect は動かない）
@@ -699,6 +720,17 @@ export const ClaudePane = memo(function ClaudePane({
     });
   };
   const reportError = (key: MessageKey) => (error: unknown) => window.alert(t(key, { error: errorMessage(error) }));
+  const showEarlier = () => {
+    if (!onLoadEarlier) return;
+    setLoadingEarlier(session.id);
+    awaitingEarlier.current = session.id;
+    void onLoadEarlier()
+      .catch((error: unknown) => {
+        awaitingEarlier.current = null;
+        reportError('chat.pane.showEarlierFailed')(error);
+      })
+      .finally(() => setLoadingEarlier((id) => (id === session.id ? null : id)));
+  };
   // 予約の文の書き直し。書き直している間に送られた・取り消された予約は、書いた文を捨てないよう入力欄に戻して知らせる
   // （一覧から消えたと分かるのは、そのセッションを開いているときなので、戻す先は今の入力欄）
   const scheduledEdits = useScheduledEdits(session.id, scheduled, (text) => {
@@ -1088,6 +1120,11 @@ export const ClaudePane = memo(function ClaudePane({
           }}
         >
           {preparingNote}
+          {chat.earlier && onLoadEarlier && (
+            <button className="chat-earlier" disabled={loadingEarlier === session.id} onClick={showEarlier}>
+              {loadingEarlier === session.id ? <Busy>{t('chat.pane.showEarlier')}</Busy> : t('chat.pane.showEarlier')}
+            </button>
+          )}
           <ChatRows
             rows={rows}
             openGroups={openGroups}

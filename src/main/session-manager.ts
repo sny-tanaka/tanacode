@@ -64,6 +64,7 @@ import type { SessionModel } from '@shared/models';
 import type { PendingPermission, PendingQuestion, PermissionReply, QuestionReply } from '@shared/questions';
 import { checkedContent, type ElicitationReply, type PendingElicitation } from '@shared/elicitation';
 import { BashTaskTracker } from './bash-task-tracker';
+import { tailEvents, tailReplace } from '@shared/chat-tail';
 import { branchCut, readAgentLog, readChatLog, readExportLog, retract, withoutRepeatedState, type ChainEntry } from './chat-log';
 import { availableAgents } from './claude-agents';
 import { ClaudeSession, prepareLaunch, transcriptPath, type LaunchFlags, type LaunchKind } from './claude-session';
@@ -1172,13 +1173,15 @@ export class SessionManager {
   // 今のチャット。since（画面が持っている通し番号の続きと、その控えの印）を渡すと、配信の控え（log）に続きが残っていれば、
   // 続きのイベントだけを返す（delta。画面はライブの配信と同じに当てる）。残っていなければ、全部を返す
   // （スマホの画面が、開くたび・つなぎ直すたびに会話の全部を読み直さないように）
-  snapshot(id: string, since?: SnapshotSince): SessionSnapshot {
+  // limit: 全部の代わりに、最後のこの数ほどのイベントだけを返す（chat-tail.ts）。続きがそれより多いときも、続きの代わりに最後だけを返す
+  snapshot(id: string, since?: SnapshotSince, limit?: number): SessionSnapshot {
     const rt = this.runtimes.get(id);
     if (!rt) return { sessionId: id, fromSeq: 0, events: [] };
-    if (since && since.epoch === rt.epoch && since.seq >= rt.logStart && since.seq <= rt.seq) {
-      return { sessionId: id, epoch: rt.epoch, fromSeq: since.seq, events: rt.log.slice(since.seq - rt.logStart), partial: rt.partial.view(), delta: true };
+    if (since && since.epoch === rt.epoch && since.seq >= rt.logStart && since.seq <= rt.seq && (limit === undefined || rt.seq - since.seq <= limit)) {
+      return { sessionId: id, epoch: rt.epoch, fromSeq: since.seq, events: tailReplace(rt.log.slice(since.seq - rt.logStart), limit), partial: rt.partial.view(), delta: true };
     }
-    return { sessionId: id, epoch: rt.epoch, fromSeq: rt.seq - rt.events.length, events: rt.events, partial: rt.partial.view() };
+    const events = tailEvents(rt.events, limit);
+    return { sessionId: id, epoch: rt.epoch, fromSeq: rt.seq - events.length, events, partial: rt.partial.view() };
   }
 
   subagents(id: string): SubagentRun[] {
