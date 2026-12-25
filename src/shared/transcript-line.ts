@@ -199,6 +199,8 @@ const IGNORED_ATTACHMENTS = new Set([
   'command_permissions',
   // モードと機能の切り替え（auto・プラン・ワークフロー・エフォート・思考など）
   'auto_mode',
+  // auto モードの決まり（設定で断るツールの一覧など）を Claude に伝える文（2.1.346 から。欄は text だけ）
+  'auto_mode_rules',
   'auto_mode_exit',
   'plan_mode',
   'plan_mode_exit',

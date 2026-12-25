@@ -47,6 +47,8 @@ export function checkTranscript(entries: NumberedEntry[], { cwd, agentLog }: { c
   const context = new ContextTracker(cwd);
   const notified = new Set<string>();
   const reported = new Set<string>();
+  // エラーが返った呼び出し。フックや許可で断られて起動しなかったものは、完了の知らせが無いまま失敗で終わるのが正しい
+  const failed = new Set<string>();
   try {
     for (const { entry, line } of entries) {
       const classified = classifyLine(entry);
@@ -66,6 +68,7 @@ export function checkTranscript(entries: NumberedEntry[], { cwd, agentLog }: { c
       } else if (entry.type === 'user' && !(entry.uuid && seenUuids.has(entry.uuid))) {
         if (entry.uuid) seenUuids.add(entry.uuid);
         for (const block of blocks) {
+          if (block?.type === 'tool_result' && block.tool_use_id && block.is_error) failed.add(block.tool_use_id);
           if (block?.type === 'tool_result' && block.tool_use_id) results.set(block.tool_use_id, [...(results.get(block.tool_use_id) ?? []), line]);
         }
       }
@@ -76,7 +79,7 @@ export function checkTranscript(entries: NumberedEntry[], { cwd, agentLog }: { c
       if (notice?.toolUseId) notified.add(notice.toolUseId);
       router.track(withoutFiles(classified.entry), false);
       const running = (kind: TranscriptCheck['earlyFinish'][number]['kind'], toolUseId: string, state: string) => {
-        if (state === 'running' || notified.has(toolUseId) || reported.has(toolUseId)) return;
+        if (state === 'running' || notified.has(toolUseId) || reported.has(toolUseId) || failed.has(toolUseId)) return;
         reported.add(toolUseId);
         check.earlyFinish.push({ toolUseId, kind, line, state });
       };
