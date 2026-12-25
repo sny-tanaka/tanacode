@@ -1,3 +1,4 @@
+import { REMOTE_CHAT_EVENTS, tailReplace } from '@shared/chat-tail';
 import { IpcChannel, type IpcEvent } from '@shared/ipc';
 import { REMOTE_EVENTS } from '@shared/remote-events';
 import { createHash, randomBytes } from 'node:crypto';
@@ -233,7 +234,7 @@ export class RemoteHost {
       return;
     }
     this.flushPartial(key, profileId, false);
-    this.emitTo(profileId, IpcChannel.ChatEvents, batch);
+    this.emitTo(profileId, IpcChannel.ChatEvents, { ...batch, events: tailReplace(batch.events, REMOTE_CHAT_EVENTS) });
   }
 
   private openPartialWindow(key: string, profileId: string): void {

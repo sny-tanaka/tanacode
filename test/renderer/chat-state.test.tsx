@@ -470,7 +470,40 @@ describe('main からの配信（useSessionChats）', () => {
       rerender({ id: 's2' });
       rerender({ id: null });
       await act(async () => {});
-      expect(api.argsOf('sessions.snapshot')).toEqual([['s1'], ['s2']]);
+      expect(api.argsOf('sessions.snapshot')).toEqual([['s1', undefined, 200], ['s2', undefined, 200]]);
+    } finally {
+      setRemoteMode(false);
+    }
+  });
+
+  it('スマホの画面で前の会話を読み足すと、数を倍にして読み直し、同じ通し番号でも置き換える。読んでいる間に進んだ分は続きを読む', async () => {
+    const text = (id: string): ChatEvent => ({ type: 'assistant-text', id, text: id });
+    let answer: (value: unknown) => void = () => {};
+    const replies: unknown[] = [
+      { sessionId: 's1', epoch: 'e1', fromSeq: 8, events: [{ type: 'earlier', targets: {} }, text('c')] },
+      new Promise((resolve) => (answer = resolve)),
+      { sessionId: 's1', epoch: 'e1', fromSeq: 10, events: [text('d')], delta: true },
+    ];
+    api = mockApi({ 'sessions.snapshot': () => Promise.resolve(replies.shift()) });
+    api.install();
+    setRemoteMode(true);
+    try {
+      const { result } = renderHook(() => useSessionChats('s1', null));
+      await act(async () => {});
+      expect(result.current.chatOf('s1').earlier).toBeDefined();
+      await act(async () => {
+        const done = result.current.loadEarlier('s1');
+        api.emit('sessions.onChat', { sessionId: 's1', fromSeq: 10, events: [text('d')], live: true });
+        answer({ sessionId: 's1', epoch: 'e1', fromSeq: 7, events: [text('a'), text('b'), text('c')] });
+        await done;
+      });
+      expect(api.argsOf('sessions.snapshot')).toEqual([
+        ['s1', undefined, 200],
+        ['s1', undefined, 400],
+        ['s1', { seq: 10, epoch: 'e1' }, 400],
+      ]);
+      expect(result.current.chatOf('s1').items.map((i) => i.id)).toEqual(['a', 'b', 'c', 'd']);
+      expect(result.current.chatOf('s1').earlier).toBeUndefined();
     } finally {
       setRemoteMode(false);
     }

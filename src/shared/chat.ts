@@ -108,6 +108,8 @@ export type ChatEvent =
   | { type: 'reset'; compact?: true }
   // 巻き戻し（/rewind）で会話が枝分かれした。events で表示し直す（それまでの表示は捨てる）
   | { type: 'replace'; events: ChatEvent[] }
+  // ここより前の行は送っていない（スマホの画面。chat-tail.ts）。targets: 送っていないタスクの呼び出しの target（id ごと）
+  | { type: 'earlier'; targets: Record<string, string> }
   // Remote Control がつながった（url）・切れた（null）
   | { type: 'remote-control'; url: string | null }
   // hooks の実行（出力のあったものと、Stop の要約に載ったもの）

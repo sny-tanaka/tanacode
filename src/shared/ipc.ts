@@ -724,7 +724,8 @@ export type TanacodeApi = {
     // 表示中のセッション。通知の要否と未読の解除に使う
     focus(id: string | null): void;
     // since: 持っているものの続きだけでよいとき（SessionSnapshot の delta）
-    snapshot(id: string, since?: SnapshotSince): Promise<SessionSnapshot>;
+    // limit: 会話の最後の、この数ほどのイベントだけでよいとき（スマホの画面。chat-tail.ts）
+    snapshot(id: string, since?: SnapshotSince, limit?: number): Promise<SessionSnapshot>;
     // 発言を送る（stream-json の user の行）。画像（attachments はパス）は image のブロックに入れる。
     // 同じセッションへの送信（親セッションからの指示を含む）は、送った順に届ける
     // pastes: 入力欄に貼り付けた長い文（札）。pasted_content で渡す（Claude Code が、打った文のあとに <pasted_content> の囲みに入れて足す）
@@ -767,7 +768,8 @@ export type TanacodeApi = {
     // アーカイブ済みのセッションの、残っている worktree を消す（子セッションには触らない）
     removeLeftWorktree(id: string): Promise<WorktreeRemoval>;
     // 再開せずに会話ログから作ったチャット（アーカイブ済みセッションの表示用）
-    history(id: string): Promise<ChatEvent[]>;
+    // limit は snapshot と同じ
+    history(id: string, limit?: number): Promise<ChatEvent[]>;
     // 会話ログに埋め込まれた画像（イベントの images の鍵）。data URL。もう持っていなければ null
     image(key: string): Promise<string | null>;
     // 作業の書き出しの材料（会話ログを読み直す）

@@ -6,6 +6,7 @@ import { t } from '@shared/i18n';
 import type { TaskRef } from '@shared/task';
 import { ClaudePane } from './chat/ClaudePane';
 import { errorMessage } from './errorMessage';
+import { REMOTE_CHAT_EVENTS } from '@shared/chat-tail';
 import { chatFromEvents, statusBarStatus, useSessionChats, withStatus, type ChatState } from './chat/chatState';
 import { usePendingSends, type PendingSend } from './chat/pendingSends';
 import { scheduledOf, useScheduledMessages } from './chat/scheduled';
@@ -114,6 +115,12 @@ type CenterView = DiffView | { source: 'task'; ref: TaskRef } | { source: 'previ
 
 const COLUMNS: Column[] = ['sessions', 'claude', 'side'];
 
+// アーカイブ済みのセッションのチャットを会話ログから読む。スマホの画面では、最後の limit 個ほどのイベントだけ
+async function readArchived(id: string, limit: number): Promise<ChatState> {
+  const events = await (isRemoteMode() ? window.tanacode.sessions.history(id, limit) : window.tanacode.sessions.history(id));
+  return { ...chatFromEvents(events), status: 'not-started' };
+}
+
 export function App() {
   const sessions = useSessions();
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -121,7 +128,7 @@ export function App() {
   const listedKey = sessions ? sessions.filter((s) => !s.archived).map((s) => s.id).join(',') : null;
   const listedIds = useMemo(() => (listedKey === null ? null : new Set(listedKey ? listedKey.split(',') : [])), [listedKey]);
   // セッションごとの値は全セッションの分を持つが、App を描き直すのは選択中のセッションの値が変わったときだけ
-  const { chatOf: eventChatOf, partials, load, reset: resetChat } = useSessionChats(selectedId, listedIds);
+  const { chatOf: eventChatOf, partials, load, loadEarlier, reset: resetChat } = useSessionChats(selectedId, listedIds);
   // 動いているセッションのチャットの状態は、main が持つ状態（一覧の state）から決める（main が 1 つだけ持つ。設計書 7 節）
   const stateKey = (sessions ?? []).map((s) => `${s.id}:${s.state}`).join(',');
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -248,7 +255,7 @@ export function App() {
   const subagents = subagentsOf(selectedId);
   const workflows = workflowsOf(selectedId);
   const bashTasks = bashOf(selectedId);
-  const tasks = useMemo(() => buildTasks(chat.items, subagents, workflows, bashTasks), [chat.items, subagents, workflows, bashTasks]);
+  const tasks = useMemo(() => buildTasks(chat.items, subagents, workflows, bashTasks, chat.earlier?.targets), [chat.items, chat.earlier, subagents, workflows, bashTasks]);
   const activeTaskKey = diffView?.source === 'task' ? taskKey(diffView.ref) : null;
   // 入力欄の上に出すのは実行中のものだけ。終わったものはサイドパネルの「タスク」で見る
   const { stopping: stoppingTasks, stop: stopTask } = useStopTask(selectedId);
@@ -540,18 +547,33 @@ export function App() {
 
   // アーカイブ済みセッションを選んだら、会話ログから読む。ほかのセッションに移ったり、再開したりしたら捨てる（もう一度選んだら読み直す）
   const archivedId = selected?.archived ? selected.id : null;
+  // スマホの画面で読む、会話の最後のイベントの数
+  const archivedLimit = useRef(REMOTE_CHAT_EVENTS);
   useEffect(() => {
     setArchivedChat(null);
     if (!archivedId) return;
     let current = true;
-    void window.tanacode.sessions.history(archivedId).then((events) => {
+    archivedLimit.current = REMOTE_CHAT_EVENTS;
+    void readArchived(archivedId, archivedLimit.current).then((chat) => {
       // 読み終える前に別のセッションに移っていたら、古い返事で上書きしない
-      if (current) setArchivedChat({ id: archivedId, chat: { ...chatFromEvents(events), status: 'not-started' } });
+      if (current) setArchivedChat({ id: archivedId, chat });
     });
     return () => {
       current = false;
     };
   }, [archivedId]);
+  // 前の会話を読み足す（スマホの画面）
+  const showsArchived = chat === archivedChat?.chat;
+  const loadEarlierChat = useCallback(async () => {
+    const id = selectedIdRef.current;
+    if (!id) return;
+    if (!showsArchived) return loadEarlier(id);
+    const limit = archivedLimit.current * 2;
+    const next = await readArchived(id, limit);
+    if (selectedIdRef.current !== id) return;
+    archivedLimit.current = limit;
+    setArchivedChat((prev) => (prev?.id === id ? { id, chat: next } : prev));
+  }, [showsArchived, loadEarlier]);
 
   // セッションを開く（止まっていれば再開する）。開けなかったら理由を出す（登録した設定ファイルが読めないときなど）。
   // 一覧が更新されるたびに開き直すので、同じ理由は 1 回だけ出す
@@ -1222,6 +1244,7 @@ export function App() {
             onSelectSession={select}
             chat={chat}
             partials={partials}
+            onLoadEarlier={loadEarlierChat}
             question={questionOf(selected.id)}
             permission={permissionOf(selected.id)}
             elicitation={elicitationOf(selected.id)}
