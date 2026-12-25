@@ -47,6 +47,22 @@ describe('checkTranscript', () => {
     expect(check.duplicateResults).toEqual([{ toolUseId: 'toolu_agent', lines: [3, 7] }]);
   });
 
+  it('フックや許可で断られて、起動しなかった裏のサブエージェントの失敗は、決まりを破ったとしない', () => {
+    // 2.1.356 で、PreToolUse のフックが断ったときの形
+    const denied: TranscriptEntry = {
+      type: 'user',
+      uuid: 'u2',
+      message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_agent', content: 'PreToolUse:Agent hook error: 直して', is_error: true }] },
+      toolUseResult: 'Error: PreToolUse:Agent hook error: 直して',
+    } as TranscriptEntry;
+    expect(checkTranscript(numbered(LINES[0], LINES[1], denied), { cwd: CWD, agentLog: false }).earlyFinish).toEqual([]);
+  });
+
+  it('auto モードの決まりを伝える行（auto_mode_rules。2.1.346 から）は、未知のイベントにしない', () => {
+    const rules = { type: 'attachment', uuid: 'r1', attachment: { type: 'auto_mode_rules', text: 'Denied tool calls, as tool or tool(pattern):\n- Bash(killall *)' } } as unknown as TranscriptEntry;
+    expect(checkTranscript(numbered(LINES[0], rules), { cwd: CWD, agentLog: false }).unknown).toEqual(new Map());
+  });
+
   it('同じ uuid の行の書き直しは、結果を 1 つと数える', () => {
     expect(checkTranscript(numbered(...LINES, launch(), NOTICE), { cwd: CWD, agentLog: false }).duplicateResults).toEqual([]);
   });
